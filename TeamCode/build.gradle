@@ -19,11 +19,18 @@ android {
     namespace = 'org.firstinspires.ftc.teamcode'
 
     packagingOptions {
+        jniLibs {
+            pickFirsts += ['**/*.so']
+        }
         jniLibs.useLegacyPackaging true
     }
 }
 
 dependencies {
+    implementation "com.acmerobotics.dashboard:dashboard:0.4.17"
     implementation project(':FtcRobotController')
-    annotationProcessor files('lib/OpModeAnnotationProcessor.jar')
+}
+
+repositories {
+    maven { url = 'https://maven.brott.dev/' }
 }
