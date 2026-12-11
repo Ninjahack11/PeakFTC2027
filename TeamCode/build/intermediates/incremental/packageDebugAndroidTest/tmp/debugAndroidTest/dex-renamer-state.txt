@@ -1,4 +1,0 @@
-#Thu Nov 28 15:25:26 EST 2024
-base.0=/Users/akshmodi/Downloads/FtcRobotController-10.1.1/TeamCode/build/intermediates/dex/debugAndroidTest/mergeProjectDexDebugAndroidTest/0/classes.dex
-path.0=0/classes.dex
-renamed.0=classes.dex

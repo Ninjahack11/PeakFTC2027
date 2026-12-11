@@ -1,0 +1,11 @@
+# Build output (Android Studio makes these again on every build)
+build/
+.gradle/
+*.apk
+# Per-computer settings
+local.properties
+.idea/
+*.iml
+# Mac junk
+.DS_Store
+*.bak

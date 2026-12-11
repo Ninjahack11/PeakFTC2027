@@ -51,6 +51,9 @@ public abstract class MainTeleOp extends LinearOpMode {
     /** Each alliance file answers this. */
     protected abstract boolean isRedAlliance();
 
+    /** true = new Limelight + odometry tracking (TagTurretTracker, tags 34-37 only). false = original tracking. */
+    protected boolean useNewTracking() { return false; }
+
     // ---------- Which gamepad is which ----------
     static final boolean SWAP_CONTROLLERS = false;
 
@@ -323,6 +326,9 @@ public abstract class MainTeleOp extends LinearOpMode {
             }
         }
 
+        final TagTurretTracker tracker = useNewTracking() ? new TagTurretTracker() : null;
+        final RobotPose pose = tracker != null ? new RobotPose(hardwareMap) : null;   // Pinpoint, or the hub IMU if it fails
+
         // ----- Pinpoint (optional) -----
         GoBildaPinpointDriver pinpoint = null;
         String odoNote = "OFF";
@@ -506,7 +512,7 @@ public abstract class MainTeleOp extends LinearOpMode {
             // Per cell: averages over every visible tag of that cell (more tags = less noise)
             int[] nTags = new int[2], n3d = new int[2];
             double[] sumBear = new double[2], sumDist = new double[2], sumHeight = new double[2];
-            if (limelight != null) {
+            if (limelight != null && tracker == null) {
                 LLResult r = limelight.getLatestResult();
                 if (r != null && r.isValid() && r.getStaleness() < VISION_MAX_STALE_MS) {
                     for (LLResultTypes.FiducialResult f : r.getFiducialResults()) {
@@ -585,12 +591,25 @@ public abstract class MainTeleOp extends LinearOpMode {
             String aimStatus = "-";
             boolean locked = false;
             if (turret != null) {
-                if (edge(operator.start, B_START)) autoAim = !autoAim;
+                if (edge(operator.start, B_START)) {
+                    if (tracker != null && tracker.fault != null) { tracker.clearFault(); autoAim = true; }
+                    else autoAim = !autoAim;
+                }
+                if (tracker != null) {
+                    pose.update(odoOk, px, py, heading, turnRateDeg);
+                    tracker.poseSource = pose.source;
+                    tracker.update(limelight, pose.ok, pose.x, pose.y, pose.heading, pose.turnRateDeg, turretLeftDeg,
+                            autoAim && !operator.x && !operator.b);
+                }
                 double cmd = 0;   // + = turn LEFT
                 if (operator.x || operator.b) {
                     if (operator.x) cmd += TURRET_POWER;
                     if (operator.b) cmd -= TURRET_POWER;
                     aimStatus = "MANUAL";
+                } else if (autoAim && tracker != null) {
+                    cmd = tracker.cmd;
+                    locked = tracker.locked;
+                    aimStatus = tracker.status;
                 } else if (autoAim) {
                     double target = Double.NaN;
                     int aimCell = raisedCell;
@@ -708,15 +727,17 @@ public abstract class MainTeleOp extends LinearOpMode {
                     outtakeOn ? "ON" : "OFF", outtakeRpm, rpm, ready ? "READY" : "-"));
             telemetry.addData("BURST", FIRE_NAMES[fireState] + " | balls this burst: " + Math.max(0, shots - shotsAtFire));
             telemetry.addData("TURRET", String.format("%.1f deg (+-%.0f) | %s%s", turretLeftDeg, TURRET_LIMIT_DEG, aimStatus, locked ? " | LOCKED" : ""));
-            telemetry.addData("HIVE", String.format("UP cell: %s %s | tags seen aud/far: %d/%d",
+            if (tracker != null) telemetry.addData("TAGS 34-37", String.format("seen: %s | learned %d of 4 | %.0f in | odo fixed by %.1f, %.1f in",
+                    tracker.seenTags, tracker.learnedTags, tracker.distIn, tracker.offX / 25.4, tracker.offY / 25.4));
+            else telemetry.addData("HIVE", String.format("UP cell: %s %s | tags seen aud/far: %d/%d",
                     raisedCell == CELL_FAR ? "FAR" : "AUDIENCE", heightDetect ? "(auto)" : "(manual: op LT)", nTags[0], nTags[1]));
-            for (int c = 0; c < 2; c++) {
+            for (int c = 0; c < 2 && tracker == null; c++) {
                 String nm = c == CELL_FAR ? "FAR cell" : "AUD cell";
                 String h = n3d[c] > 0 ? String.format(" h %.0f in", sumHeight[c] / n3d[c] / 25.4) : "";
                 telemetry.addData(nm, (cellSeen[c] ? String.format("seen, %.1f deg, %.0f in%s | ", cellBear[c], cellDist[c] / 25.4, h) : "")
                         + (cellKnown[c] ? String.format("odo %.0f, %.0f mm", cellX[c], cellY[c]) : "unknown"));
             }
-            telemetry.addData("camera odometry fixes", visionFixes + String.format(" (last dist %.0f in)", lastTagDistMm / 25.4));
+            if (tracker == null) telemetry.addData("camera odometry fixes", visionFixes + String.format(" (last dist %.0f in)", lastTagDistMm / 25.4));
             telemetry.addData("DRIVE", fcActive ? "FIELD-CENTRIC" : (fieldCentric ? "robot-centric (no odometry!)" : "robot-centric"));
             telemetry.addData("INTAKE", intakeStatus);
             telemetry.addData("GATE", firing ? "OPEN (burst)" : (gateClosed ? "CLOSED" : "OPEN"));
