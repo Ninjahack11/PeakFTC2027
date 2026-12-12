@@ -10,7 +10,7 @@ import com.pedropathing.paths.Path;
  * Only change from the export: the class was called "Paths", which clashes with com.pedropathing.api.Paths
  * and does not compile, so it is now BlueTopGardenPaths. Field coordinates in inches, headings in degrees.
  */
-public class BlueTopGardenPaths {
+public class BlueTopGardenPaths implements GardenPaths {
 
     private final PoseFactory poseFactory = PoseFactory.degrees();
 
@@ -25,6 +25,14 @@ public class BlueTopGardenPaths {
     public final Pose parkloadingzoneendnearertheHIVE = poseFactory.of(131.5, 51, 270);
     private final Pose parkloadingzoneendnearertheHIVEControl1 = poseFactory.of(118, 110, 0);
     private final Pose parkloadingzoneendnearertheHIVEControl2 = poseFactory.of(120, 72, 0);
+
+    public Pose start() { return blueTopGarden; }
+    public Pose pullOffPose() { return pulloffthewall; }
+    public Pose gardenTurnPose() { return turntowardthegarden; }
+    public Pose cornerPose() { return intakegardenpollendriveintothecorner; }
+    public Pose backAwayPose() { return backawayfromthewall; }
+    public Pose shootPose() { return backtotheshootingspot; }
+    public Pose parkPose() { return parkloadingzoneendnearertheHIVE; }
 
     public Path pulloffthewall() {
         return Paths.line(blueTopGarden, pulloffthewall).constant(pulloffthewall);
