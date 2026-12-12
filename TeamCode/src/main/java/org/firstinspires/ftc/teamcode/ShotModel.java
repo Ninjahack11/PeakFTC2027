@@ -18,14 +18,18 @@ class ShotModel {
     double baseAngleDeg = LAUNCH_ANGLE_DEG, exitHeightIn = 13;
     static final double EXIT_FWD_OF_PIVOT_IN = 0;    // ball exit point, in front of the turret pivot
 
-    // ---------- Wheel + counter-rollers ----------
-    // Measured with TickReader: 28 motor ticks per big-wheel turn, 18 per counter-roller turn -> roller spins 28/18 = 1.56x.
-    // Roller assumed 1/3 the big wheel's size, so its edge moves 1.56/3 = 0.52 as fast. (Saved shots correct any error here.)
-    // A ball squeezed between two moving surfaces leaves at the AVERAGE of them.
-    static final double ROLLER_EDGE = (28.0 / 18.0) * (1.0 / 3.0);
-    static final double NO_SLIP = 0.9;               // the holes + a hard plastic ball slip a little
+    // ---------- Wheel + counter-rollers (MEASURED) ----------
+    // Big wheel 4 in across, below the ball. Three 2 in counter-rollers on top, side by side on one axle line, so they
+    // touch the ball together and act as one surface. TickReader: 28 ticks per big-wheel turn, 18 per roller turn ->
+    // the rollers turn 28/18 = 1.56x as fast, and their edge moves 1.56 x 2/4 = 0.78x as fast as the big wheel's edge.
+    // A ball squeezed between two surfaces moving the same way leaves at their AVERAGE speed (0.89x the wheel's edge),
+    // spinning with the DIFFERENCE: its bottom (big wheel) moves faster than its top -> backspin.
+    static final double WHEEL_DIAMETER_MM = 4 * 25.4, ROLLER_DIAMETER_MM = 2 * 25.4, ROLLER_SPEED_RATIO = 28.0 / 18.0;
+    static final double ROLLER_EDGE = ROLLER_SPEED_RATIO * ROLLER_DIAMETER_MM / WHEEL_DIAMETER_MM;
+    static final double NO_SLIP = 0.9;               // the ONE estimate: grip / squish losses (a saved shot measures it)
     static final double GRIP = (1 + ROLLER_EDGE) / 2 * NO_SLIP;
-    static final double WHEEL_DIAMETER_MM = 96;      // ASSUMED. The first saved shot corrects it, so it never needs measuring
+    /** Ball spin speed at its surface / ball speed: (bottom - top) / (bottom + top) = 0.125 backspin. */
+    static final double SPIN_RATIO = (1 - ROLLER_EDGE) / (1 + ROLLER_EDGE);
 
     // ---------- Ball with holes: about 24 g, Cd 0.35, 71 mm (estimates) -> rho*Cd*A/(2m) ----------
     static final double DRAG_PER_M = 0.035;

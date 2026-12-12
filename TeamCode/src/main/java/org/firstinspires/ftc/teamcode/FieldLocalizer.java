@@ -33,6 +33,8 @@ class FieldLocalizer {
     static final double MAX_TURN_DEG_S = 120;     // ignore frames while spinning faster than this (blur + timing)
     static final int TIP_FRAMES = 4;              // frames in a row before believing a HIVE tipped
     static final int ORDER_VOTES = 10;
+    static final double TIP_MARGIN_IN = 2.5;      // a tag this close to the raised/lowered split height doesn't vote
+    static final double TAG_HEIGHT_OK_IN = 6;     // ...and one this far from both cluster heights is a bad reading
 
     // ---- state ----
     double dX = 0, dY = 0, dTh = 0;               // odometry -> field correction
@@ -41,8 +43,14 @@ class FieldLocalizer {
     /** false = the caller sets each HIVE's tilt itself (Match TeleOp: the tags it can see = the up CELL). */
     boolean useHeightVotes = true;
     double camHeightIn = Double.NaN;              // learned (or set it if measured)
+    /** Lens height until it's learned. Only has to be within ~6 in of the real one (13 covers lenses 7-19 in up). */
+    double camHeightGuessIn = 13;
     private double camHSum = 0; private int camHN = 0;
     int wSign = 0;                                // tag order across the CELL: 0 = not known yet
+    /** The tag order is a property of the FIELD: once a localizer that shares it learns it, the next one starts with it. */
+    static int sharedWSign = 0;
+    /** Only a localizer that gets the real turret angle may share its tag order (the auto's tip watcher passes 0). */
+    boolean shareOrder = false;
     private int orderVotes = 0, outliers = 0, tipRed = 0, tipBlue = 0, headFrames = 0;
     int fixes = 0, rejected = 0, lastTags = 0;
     double lastResidualIn = 0, lastJumpIn = 0;
@@ -53,6 +61,16 @@ class FieldLocalizer {
     private final double[] ht = new double[N], hx = new double[N], hy = new double[N], hh = new double[N], hr = new double[N];
     private int head = 0, count = 0;
     double ox, oy, oh, turnRateDegS;               // latest odometry
+
+    FieldLocalizer() { if (sharedWSign != 0) setTagOrder(sharedWSign); }
+
+    /** Tag order known from before (saved file, or the auto). Still checked: frames that keep fitting the other order flip it. */
+    void setTagOrder(int s) {
+        if (s == 0) return;
+        wSign = s > 0 ? 1 : -1;
+        orderVotes = wSign * ORDER_VOTES;
+        if (shareOrder) sharedWSign = wSign;
+    }
 
     /** Call every loop: odometry pose in inches / radians (any start), turn rate deg/s, time ms. */
     void odom(double tMs, double x, double y, double h, double rateDegS) {
@@ -125,23 +143,29 @@ class FieldLocalizer {
         double[] o = odomAt(captureMs);
         if (Math.abs(o[3]) > MAX_TURN_DEG_S) { note = "spinning: frame skipped"; return; }
 
-        // ---- 1. HIVE tilt from tag heights (and learn the camera height from the match-start tilt) ----
-        double[] hRed = {0, 0}, hBlue = {0, 0};     // {sum of heights, count}
+        // ---- 1. HIVE tilt from tag heights ----
+        // A tag sits on a raised CELL (~49.9 in up) or a lowered one (~35.6 in), 14 in apart: its height says which, using
+        // the lens height (the guess until it's learned from the tags themselves). It never assumes the HIVEs are still
+        // in the match-start tilt: that used to make a HIVE tipped before TeleOp (or a practice HIVE set the other way)
+        // look un-tipped forever, so the robot kept aiming at (and driving to) the lowered CELL.
+        double camH = Double.isNaN(camHeightIn) ? camHeightGuessIn : camHeightIn;
+        double[] hRed = {0, 0}, hBlue = {0, 0};     // {sum of votes, count}
         for (Obs t : obs) {
             if (!BiobuzzField.isTag(t.id) || Math.hypot(t.fwd, t.left) > MAX_RANGE_IN) continue;
-            if (Double.isNaN(camHeightIn)) {
-                boolean upNow = BiobuzzField.sideOf(t.id) == sigma(BiobuzzField.isRedHive(t.id));
-                camHSum += BiobuzzField.tagZ(upNow) - t.up;
-                camHN++;
-                continue;
-            }
-            double z = camHeightIn + t.up;
+            double z = camH + t.up;
             boolean up = z > BiobuzzField.UP_DOWN_SPLIT_Z;
+            if (Math.abs(z - BiobuzzField.tagZ(up)) > TAG_HEIGHT_OK_IN) continue;              // bad reading
+            if (Math.abs(z - BiobuzzField.UP_DOWN_SPLIT_Z) < TIP_MARGIN_IN) continue;          // too close to call
+            if (Double.isNaN(camHeightIn)) { camHSum += BiobuzzField.tagZ(up) - t.up; camHN++; }
             int voteSigma = up ? BiobuzzField.sideOf(t.id) : -BiobuzzField.sideOf(t.id);
             double[] acc = BiobuzzField.isRedHive(t.id) ? hRed : hBlue;
             acc[0] += voteSigma; acc[1]++;
         }
-        if (Double.isNaN(camHeightIn) && camHN >= 20) camHeightIn = camHSum / camHN;
+        if (Double.isNaN(camHeightIn) && camHN >= 20) {
+            camHeightIn = camHSum / camHN;
+            // a lens can't be lower than 5 in or above the 18 in robot: bad readings, so learn it again
+            if (camHeightIn < 5 || camHeightIn > 21) { camHeightIn = Double.NaN; camHSum = 0; camHN = 0; }
+        }
         if (useHeightVotes) {
             tipRed = vote(hRed, true, tipRed);
             tipBlue = vote(hBlue, false, tipBlue);
@@ -154,11 +178,15 @@ class FieldLocalizer {
         double[] fix = locate(obs, camHead, order);
         if (fix == null) return;
         int usedOrder = order;
-        if (wSign == 0 && fix[3] >= 2) {                  // learn the tag order: the right one fits better
+        if (fix[3] >= 2) {
+            // 2+ tags: the right tag order is the one that fits (this frame decides, whatever was learned or saved);
+            // the votes keep the order for 1-tag frames, and flip a saved order that keeps fitting worse
             double[] alt = locate(obs, camHead, -order);
             if (alt != null && Math.abs(alt[2] - fix[2]) > 0.5) {
-                orderVotes += alt[2] < fix[2] ? -1 : 1;
-                if (Math.abs(orderVotes) >= ORDER_VOTES) wSign = orderVotes > 0 ? 1 : -1;
+                int better = alt[2] < fix[2] ? -order : order;
+                orderVotes = Math.max(-ORDER_VOTES - 2, Math.min(ORDER_VOTES + 2, orderVotes + better));
+                if (wSign == 0 && Math.abs(orderVotes) >= ORDER_VOTES) setTagOrder(orderVotes);
+                else if (wSign != 0 && orderVotes * wSign <= -ORDER_VOTES) { setTagOrder(-wSign); note = "tag order corrected"; }
                 if (alt[2] < fix[2]) { fix = alt; usedOrder = -order; }
             }
         }
@@ -174,8 +202,8 @@ class FieldLocalizer {
         // (before the order is certain, the better-fitting order this frame is used: the heading must come early,
         // because "facing away from the drivers" is only a guess)
         if (fix[3] >= 3 && (wSign != 0 || headFrames <= 30)) {
-            double dh = headingError(obs, camHead, wSign != 0 ? wSign : usedOrder);
-            if (!Double.isNaN(dh)) {
+            double dh = headingError(obs, camHead, usedOrder);
+            if (!Double.isNaN(dh) && Math.abs(dh) < Math.toRadians(20)) {     // bigger = a bad frame, not the heading
                 double g = headKnown && headFrames > 30 ? HEAD_GAIN : HEAD_GAIN_FIRST;
                 rotateAbout(o, g * dh);
                 headFrames++;
@@ -202,7 +230,7 @@ class FieldLocalizer {
     }
 
     private int vote(double[] acc, boolean red, int streak) {
-        if (acc[1] < 1) return streak;
+        if (acc[1] < 1 || acc[0] == 0) return streak;            // no tags of this HIVE (or a tie): no decision
         int seen = acc[0] > 0 ? 1 : -1;
         if (seen == sigma(red)) return 0;
         if (++streak >= TIP_FRAMES) {
@@ -211,6 +239,39 @@ class FieldLocalizer {
             return 0;
         }
         return streak;
+    }
+
+    /**
+     * Where one CELL's tags (cluster 0-3) really are compared with where the field model puts them, from one camera
+     * frame and the CURRENT correction (call it right after frame(), same arguments): {dx, dy, tags used} in field inches,
+     * or null. The turret aims off this, so it centres on what the camera sees, not only on the odometry. With the tag
+     * order still unknown it needs 2+ tags of the cluster (it takes the order that makes them agree).
+     */
+    double[] clusterOffset(double captureMs, List<Obs> obs, int cluster, double turretRad, double pivotFwdIn,
+                           double pivotLeftIn, double fwdOfPivotIn, double camYawRad) {
+        double[] o = odomAt(captureMs);
+        if (Math.abs(o[3]) > MAX_TURN_DEG_S) return null;
+        double[] p = field(o[0], o[1], o[2]);
+        double tHead = p[2] + turretRad, camHead = tHead + camYawRad, c = Math.cos(camHead), s = Math.sin(camHead);
+        double cx = p[0] + pivotFwdIn * Math.cos(p[2]) - pivotLeftIn * Math.sin(p[2]) + fwdOfPivotIn * Math.cos(tHead);
+        double cy = p[1] + pivotFwdIn * Math.sin(p[2]) + pivotLeftIn * Math.cos(p[2]) + fwdOfPivotIn * Math.sin(tHead);
+        int seen = 0;
+        for (Obs t : obs) if (BiobuzzField.isTag(t.id) && BiobuzzField.clusterOf(t.id) == cluster && Math.hypot(t.fwd, t.left) <= MAX_RANGE_IN) seen++;
+        if (seen == 0 || (seen == 1 && wSign == 0)) return null;       // one tag, order unknown: could be 13 in off
+        double[] best = null;
+        for (int order : seen >= 2 ? new int[]{1, -1} : new int[]{wSign}) {     // 2+ tags: the order that makes them agree
+            double sx = 0, sy = 0, sxx = 0;
+            int n = 0;
+            for (Obs t : obs) {
+                if (!BiobuzzField.isTag(t.id) || BiobuzzField.clusterOf(t.id) != cluster || Math.hypot(t.fwd, t.left) > MAX_RANGE_IN) continue;
+                double[] w = BiobuzzField.tagPos(t.id, sigma(BiobuzzField.isRedHive(t.id)), order);
+                double ex = cx + c * t.fwd - s * t.left - w[0], ey = cy + s * t.fwd + c * t.left - w[1];
+                sx += ex; sy += ey; sxx += ex * ex + ey * ey; n++;
+            }
+            double mx = sx / n, my = sy / n, spread = Math.sqrt(Math.max(0, sxx / n - mx * mx - my * my));
+            if (best == null || spread < best[3]) best = new double[]{mx, my, n, spread};
+        }
+        return best[3] > 3 ? null : new double[]{best[0], best[1], best[2]};   // the tags disagree: don't trust it
     }
 
     /** {camX, camY, rms residual, tags used} from tags whose field positions are known; null if none. */

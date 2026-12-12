@@ -30,7 +30,7 @@ class CellShot {
     // ---- the shooter (calibration changes launchDeg and rpmPerSpeed) ----
     double launchDeg = ShotModel.LAUNCH_ANGLE_DEG;
     double exitHeightIn = 12;
-    double spin = 0;                                 // backspin ratio; unknown on this shooter, calibration absorbs it (<=40 RPM)
+    double spin = ShotModel.SPIN_RATIO;              // backspin ratio from the measured wheel + roller speeds (0.125)
     double rpmPerSpeed = new ShotModel().rpmPerSpeed; // wheel RPM per m/s of ball speed: a GUESS until shots are saved
     boolean nectar = false;
     double worstMissRpm = 0;
@@ -116,6 +116,103 @@ class CellShot {
             if (w.vLo >= w.vHi || w.aimLo >= w.aimHi) return null;
         }
         return w;
+    }
+
+    // ---------- "Most room" aim + speed (AimSim: from far corners the robust window's aim missed, 21% vs 90%) ----------
+    /** Expected real-robot errors, 1 sigma: turret aim, wheel RPM, distance, side angle, launch angle. */
+    static final double ERR_AIM_DEG = 0.8, ERR_RPM = 20, ERR_D_IN = 1.0, ERR_SIDE_DEG = 1.5, ERR_LAUNCH_DEG = 0.5;
+    static final double SEARCH_SIDE_DEG = 20;        // straight-ish shots: the robust window is already best (AimSim)
+    static final int HIT_SAMPLES = 160;
+
+    /**
+     * The aim and speed with the most room for the robot's real errors. Straight-ish spots (|side| < 20 deg): the
+     * robust window, unchanged. Angled spots: also search every (aim, speed) for the point farthest from a miss and keep
+     * whichever of the two lands more simulated balls. The returned window is centred on the chosen aim and speed
+     * (rpm(w) / aimMid() are the choice; the half-windows are the room to the nearest miss). null = no shot.
+     */
+    Window solveBest(double dIn, double sideDeg) {
+        Window a = solveRobust(dIn, sideDeg);
+        if (a == null) return null;                    // too touchy here: a small error flips it (same rule as before)
+        if (Math.abs(sideDeg) < SEARCH_SIDE_DEG) return a;
+        Window c = searchMostRoom(dIn, sideDeg, a);
+        if (c == null) return a;
+        double ha = hitRate(dIn, sideDeg, a.aimMid(), a.vMid()), hc = hitRate(dIn, sideDeg, c.aimMid(), c.vMid());
+        return hc > ha + 0.02 ? c : a;
+    }
+
+    /** Grid over (aim offset, speed); the hit with the largest distance to any miss, in error-sigma units. */
+    private Window searchMostRoom(double dIn, double sideDeg, Window near) {
+        double s = Math.toRadians(sideDeg), x = dIn * Math.sin(s), y = -MOUTH_U - dIn * Math.cos(s);
+        double yaw0 = Math.toDegrees(Math.atan2(-MOUTH_U - y, -x)), ang = launchDeg;
+        // grid: around the window found already (the hit region is a few deg by a few % of speed), else everything
+        final double aStep = 0.5, vStep = 0.06;
+        double aLo = -12, vMin = 2.5, vMax = 11;
+        int na = 49;
+        if (near != null) {
+            vMin = Math.max(2.5, near.vMid() * 0.88); vMax = Math.min(11, near.vMid() * 1.12);
+            aLo = Math.max(-12, Math.min(near.aimLo, -3) - 3);
+            na = (int) Math.round((Math.min(12, Math.max(near.aimHi, 3) + 3) - aLo) / aStep) + 1;
+        }
+        int nv = (int) ((vMax - vMin) / vStep) + 1;
+        boolean[][] in = new boolean[na][nv];
+        boolean any = false;
+        for (int i = 0; i < na; i++) for (int j = 0; j < nv; j++) {
+            in[i][j] = shoot(x, y, ang, yaw0 + aLo + i * aStep, vMin + j * vStep);
+            any |= in[i][j];
+        }
+        if (!any) return null;
+        double vSig = ERR_RPM / rpmPerSpeed, best = -1;
+        int bi = 0, bj = 0;
+        for (int i = 0; i < na; i++) for (int j = 0; j < nv; j++) {
+            if (!in[i][j]) continue;
+            double m = Double.MAX_VALUE;
+            for (int i2 = 0; i2 < na && m > 0; i2++) for (int j2 = 0; j2 < nv; j2++) {
+                if (in[i2][j2]) continue;
+                double da = (i2 - i) * aStep / ERR_AIM_DEG, dv = (j2 - j) * vStep / vSig, d2 = da * da + dv * dv;
+                if (d2 < m) m = d2;
+            }
+            // the edge of the grid counts as a miss too (nothing known past it)
+            m = Math.min(m, Math.pow(Math.min(i, na - 1 - i) * aStep / ERR_AIM_DEG, 2));
+            m = Math.min(m, Math.pow(Math.min(j, nv - 1 - j) * vStep / vSig, 2));
+            if (m > best) { best = m; bi = i; bj = j; }
+        }
+        // room to the nearest miss along each axis, from the chosen point
+        double o = aLo + bi * aStep, v = vMin + bj * vStep, aRoom = 0, vRoom = 0;
+        while (bi - (int) (aRoom / aStep) - 1 >= 0 && bi + (int) (aRoom / aStep) + 1 < na
+                && in[bi - (int) (aRoom / aStep) - 1][bj] && in[bi + (int) (aRoom / aStep) + 1][bj]) aRoom += aStep;
+        while (bj - (int) Math.round(vRoom / vStep) - 1 >= 0 && bj + (int) Math.round(vRoom / vStep) + 1 < nv
+                && in[bi][bj - (int) Math.round(vRoom / vStep) - 1] && in[bi][bj + (int) Math.round(vRoom / vStep) + 1]) vRoom += vStep;
+        Window w = new Window();
+        w.d = dIn; w.side = sideDeg;
+        w.vLo = v - Math.max(vRoom, vStep / 2); w.vHi = v + Math.max(vRoom, vStep / 2);
+        w.aimLo = o - Math.max(aRoom, aStep / 2); w.aimHi = o + Math.max(aRoom, aStep / 2);
+        return w;
+    }
+
+    /** Fraction of simulated balls that go in with this aim / speed, under the expected errors (fixed seed: repeatable). */
+    double hitRate(double dIn, double sideDeg, double aimOff, double v) {
+        java.util.Random r = new java.util.Random(12345);
+        double s0 = Math.toRadians(sideDeg), yawCmd = Math.toDegrees(Math.atan2(dIn * Math.cos(s0), -dIn * Math.sin(s0))) + aimOff;
+        double vSig = ERR_RPM / rpmPerSpeed;
+        int k = 0;
+        for (int i = 0; i < HIT_SAMPLES; i++) {
+            double d = dIn + r.nextGaussian() * ERR_D_IN, s = Math.toRadians(sideDeg + r.nextGaussian() * ERR_SIDE_DEG);
+            double x = d * Math.sin(s), y = -MOUTH_U - d * Math.cos(s);
+            if (shoot(x, y, launchDeg + r.nextGaussian() * ERR_LAUNCH_DEG, yawCmd + r.nextGaussian() * ERR_AIM_DEG,
+                    v + r.nextGaussian() * vSig)) k++;
+        }
+        return (double) k / HIT_SAMPLES;
+    }
+
+    /**
+     * THE SHOT for a spot, all physics (ball flight with drag + backspin lift, measured CELL, measured wheel + rollers):
+     * distIn = shooter exit (turret pivot) to the up-CELL mouth centre, level; sideDeg = how far to the side of straight in.
+     * Returns {wheel RPM, turret aim in deg (+ = left of the line to the mouth centre), RPM room +-, aim room +-}, or
+     * null = no clean shot from here. The turret's own angle doesn't change the RPM: the ball leaves at the pivot.
+     */
+    double[] shotFor(double distIn, double sideDeg) {
+        Window w = solveBest(distIn, sideDeg);
+        return w == null ? null : new double[]{rpm(w), w.aimMid(), halfWindowRpm(w), w.aimHalf()};
     }
 
     /** One ball. true = through the mouth without touching the rim or the CELL. */

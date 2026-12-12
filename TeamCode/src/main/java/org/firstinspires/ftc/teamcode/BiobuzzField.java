@@ -3,7 +3,7 @@ package org.firstinspires.ftc.teamcode;
 /**
  * BIOBUZZ field geometry, in INCHES, in the FIELD frame:
  *   origin = field centre on the tiles, +x toward the BLUE alliance wall, +y away from the audience, +z up,
- *   heading = counter-clockwise from +x.   (Pedro Pathing coordinates: pedroX = x + 72, pedroY = y + 72.)
+ *   heading = counter-clockwise from +x.   (Pedro Pathing coordinates: pedroX = x + PEDRO_CENTER, same for y.)
  *
  * Sources: the SDK 12 BIOBUZZ tag library (AprilTagGameDatabase.getBioBuzzTagLibrary(): each 4-tag cluster sits
  * 7.19 in inside the CELL lip on the CELL floor, tags at -6.5, -2.75, 2.75, 6.5 in across) and the measured HIVE
@@ -16,6 +16,8 @@ package org.firstinspires.ftc.teamcode;
 final class BiobuzzField {
     private BiobuzzField() {}
 
+    /** Field centre in Pedro / visualizer coordinates: the autos' paths were drawn on its 141.5 in field. */
+    static final double PEDRO_CENTER = 141.5 / 2;
     static final double PIVOT_Z = 43.95, SA = 0.5, CA = Math.sqrt(3) / 2;
     static final double HIVE_X_RED = -12.75, HIVE_X_BLUE = 12.75;
     static final double A_OUT = 21.46, B0 = -1.3625;
@@ -69,8 +71,13 @@ final class BiobuzzField {
      */
     static double[] shotGeometry(boolean redHive, int sigma, double x, double y) {
         double[] m = mouth(redHive, sigma);
+        return shotGeometry(sigma, m[0], m[1], x, y);
+    }
+
+    /** Same, to an up-CELL mouth centre at field (mx, my): where the camera sees it, which can differ a little. */
+    static double[] shotGeometry(int sigma, double mx, double my, double x, double y) {
         // rotate the world so the CELL faces -y: identity for sigma = -1, 180 deg for sigma = +1
-        double rx = (x - m[0]) * -sigma, ry = (y - m[1]) * -sigma;
+        double rx = (x - mx) * -sigma, ry = (y - my) * -sigma;
         if (ry >= -3) return null;                          // beside or behind the mouth
         return new double[]{Math.hypot(rx, ry), Math.toDegrees(Math.atan2(rx, -ry))};
     }

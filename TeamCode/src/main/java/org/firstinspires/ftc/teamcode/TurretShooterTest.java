@@ -110,8 +110,8 @@ public class TurretShooterTest extends LinearOpMode {
         shot.exitHeightIn = EXIT_HEIGHT_IN;
         wheel.kS = 0;
         wheel.kV = kV * NOMINAL_VOLTS / 12;        // the gains you tuned by hand, until auto-tune is run
-        wheel.kP = kP;
-        wheel.kI = kI;
+        wheel.kP = FlywheelControl.SHOOT_KP;
+        wheel.kI = FlywheelControl.SHOOT_KI;
         if (!file.exists()) return;
         try {
             for (String line : ReadWriteFile.readFile(file).split("\n")) {

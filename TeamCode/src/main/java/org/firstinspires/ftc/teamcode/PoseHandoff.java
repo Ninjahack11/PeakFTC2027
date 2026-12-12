@@ -2,7 +2,7 @@ package org.firstinspires.ftc.teamcode;
 
 /**
  * The auto's last field position, handed to the Match TeleOp (same app, so a static survives between OpModes).
- * Field frame of BiobuzzField: inches from the field centre, heading CCW from +x (Pedro x - 72, y - 72).
+ * Field frame of BiobuzzField: inches from the field centre, heading CCW from +x (Pedro minus PEDRO_CENTER).
  * The robot may not move between AUTO and TELEOP (G403), so the TeleOp can start from exactly here.
  */
 final class PoseHandoff {
@@ -15,7 +15,7 @@ final class PoseHandoff {
 
     /** Call every loop of an auto with the Pedro pose (inches, radians). */
     static void savePedro(boolean redAlliance, double pedroX, double pedroY, double heading) {
-        x = pedroX - 72; y = pedroY - 72; h = heading; red = redAlliance;
+        x = pedroX - BiobuzzField.PEDRO_CENTER; y = pedroY - BiobuzzField.PEDRO_CENTER; h = heading; red = redAlliance;
         savedMs = System.currentTimeMillis();
     }
 

@@ -63,7 +63,11 @@ import java.util.concurrent.Future;
  * OPERATOR (gamepad 2) -- optional
  *   D-pad up / down ... RPM +25 / -25   TRIANGLE ... trim 0   SQUARE / CIRCLE ... turret left / right (hold)
  *   OPTIONS ........... turret auto-aim on / off
- *   TARGET = our up CELL (simple tracking from the field position)
+ *   TARGET = the middle of our up CELL: where the Limelight SEES it (any of its tags, even one far-corner tag from
+ *            an angle), carried by the odometry between frames; odometry alone when its tags are out of view.
+ *            Aim + RPM = the simulated "most room" shot for that spot (CellShot.solveBest).
+ *   HIVE TIPS: found from tag heights (also a HIVE already tipped before TeleOp). Switches to the raised CELL by
+ *            itself: RPM, aim, R2 safe spots and the SQUARE spots all redo for it (driver rumbles twice).
  *   R1 (hold) ......... INTAKE REVERSE (stopper closed) to clear a jam
  *   D-pad left/right .. AIM TRIM 0.5 deg left/right (saved)   CROSS ... "that went in": save this spot + RPM, refit
  * ==========================================================================================================
@@ -91,6 +95,9 @@ public abstract class MatchTeleOp extends LinearOpMode {
     // Simulated: 48 in / 30 deg = +-40 RPM, +-4 deg aim window; Limelight ~60 in from the tags. Tune on the field.
     static final double FAV_DIST_IN = 48, FAV_SIDE_DEG = 25;   // 25 deg: simulated +-47 RPM, +-5.6 deg aim window
     static final double TAG_AIM_FRESH_MS = 150;
+    // Aim at where the camera SEES our up CELL: trusted fully this long after its tags were last seen, then fades back
+    // to the field model; a view farther than MOUTH_MAX_OFF_IN from the model is ignored (wrong tags / wrong order).
+    static final double MOUTH_HOLD_MS = 1500, MOUTH_FADE_MS = 4000, MOUTH_MAX_OFF_IN = 10, MOUTH_FILTER = 0.5;
     // Angled shots: aim at the FAR-EDGE tag (more room), centred in the camera, or don't shoot.
     static final double ANGLED_DEG = 10, EDGE_CENTERED_DEG = 1.0;
     // 1.0 = centre the camera on the far-edge tag. Less (e.g. 0.6) moves the aim back toward the middle of the CELL
@@ -133,6 +140,12 @@ public abstract class MatchTeleOp extends LinearOpMode {
     private final FieldLocalizer loc = new FieldLocalizer();
     private final FlywheelControl wheel = new FlywheelControl();
     private final ExecutorService solver = Executors.newSingleThreadExecutor();
+    private final ExecutorService spotSolver = Executors.newSingleThreadExecutor();   // safe spots: never delay the shot
+    private volatile long solveSeq = 0;              // bumped when our up CELL changes: a solve for the old one is dropped
+    // where the camera last saw our up CELL's mouth, in ODOMETRY coordinates (odometry carries it between frames)
+    private double[] mouthOdom = null;
+    private double mouthSeenMs = -1e9, mouthOffIn = 0;
+    private int mouthSigma = 0, mouthTags = 0, savedTagOrder = 0;
     private volatile CellShot.Window win = null;
     private volatile boolean winReady = false, fitBusy = false;
     private volatile String fitNote = "";
@@ -187,8 +200,8 @@ public abstract class MatchTeleOp extends LinearOpMode {
         shot.exitHeightIn = EXIT_HEIGHT_IN;
         wheel.kS = 0;
         wheel.kV = kV * NOMINAL_VOLTS / 12;
-        wheel.kP = kP;
-        wheel.kI = kI;
+        wheel.kP = FlywheelControl.SHOOT_KP;
+        wheel.kI = FlywheelControl.SHOOT_KI;
         File file = AppUtil.getInstance().getSettingsFile("peak_shooter.txt");
         final List<double[]> makes = new ArrayList<>();
         if (file.exists()) {
@@ -199,6 +212,10 @@ public abstract class MatchTeleOp extends LinearOpMode {
                     if (p[0].equals("make") || p[0].equals("shot")) makes.add(new double[]{Double.parseDouble(p[1]), 0, Double.parseDouble(p[2])});
                     if (p[0].equals("angle")) cameraPitchDeg = Double.parseDouble(p[1]);
                     if (p[0].equals("aimtrim") && p.length >= 2) aimTrim = Double.parseDouble(p[1]);
+                    if (p[0].equals("tagorder") && p.length >= 2) {      // which way the tags are numbered across a CELL
+                        savedTagOrder = (int) Double.parseDouble(p[1]);
+                        if (loc.wSign == 0) loc.setTagOrder(savedTagOrder);
+                    }
                     if (p[0].equals("pid")) {
                         wheel.kS = Double.parseDouble(p[1]); wheel.kV = Double.parseDouble(p[2]);
                         wheel.kP = Double.parseDouble(p[3]); wheel.kI = Double.parseDouble(p[4]);
@@ -234,6 +251,7 @@ public abstract class MatchTeleOp extends LinearOpMode {
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
         telemetry.setMsTransmissionInterval(100);
         final boolean red = isRedAlliance();
+        loc.shareOrder = true;                                   // this one knows the turret angle: its tag order is good
         final double allianceFwd = red ? 0 : Math.PI;           // "away from the drivers" in field terms
         final double turretDir = TURRET_POSITIVE_IS_LEFT ? 1 : -1;
         Gamepad driver = SWAP_CONTROLLERS ? gamepad2 : gamepad1;
@@ -294,7 +312,7 @@ public abstract class MatchTeleOp extends LinearOpMode {
 
         // ----- INIT: the robot is still, so the camera can already find where it is -----
         double[] fromAuto = pedro ? PoseHandoff.take(red) : null;
-        if (fromAuto != null) follower.setPose(new Pose(fromAuto[0] + 72, fromAuto[1] + 72, fromAuto[2]));   // Pedro field coordinates
+        if (fromAuto != null) follower.setPose(new Pose(fromAuto[0] + BiobuzzField.PEDRO_CENTER, fromAuto[1] + BiobuzzField.PEDRO_CENTER, fromAuto[2]));   // Pedro field coordinates
         if (pedro) {
             follower.update();
             loc.odom(nowMs(), follower.pose().x(), follower.pose().y(), follower.pose().heading(), 0);
@@ -337,10 +355,11 @@ public abstract class MatchTeleOp extends LinearOpMode {
             follower.setPose(new Pose(st[0], st[1], Math.toRadians(st[2])));             // odometry = real field spot
             follower.update();
             loc.odom(nowMs(), follower.pose().x(), follower.pose().y(), follower.pose().heading(), 0);
-            loc.setFieldPose(st[0] - 72, st[1] - 72, Math.toRadians(st[2]));
+            loc.setFieldPose(st[0] - BiobuzzField.PEDRO_CENTER, st[1] - BiobuzzField.PEDRO_CENTER, Math.toRadians(st[2]));
             startNote = START_NAMES[startIdx];
             startKnown = true;
         }
+        mouthOdom = null;                // a camera view from INIT is in the odometry's old coordinates (setPose above)
         boolean wheelOn = false, autoAim = true, fieldCentric = true, wasReady = false;
         boolean stopped = false, parkWarned = false;
         String driveNote = "";
@@ -374,6 +393,8 @@ public abstract class MatchTeleOp extends LinearOpMode {
         ElapsedTime scanTimer = new ElapsedTime();
         ElapsedTime loopTimer = new ElapsedTime(), gateOpenFor = new ElapsedTime(), steady = new ElapsedTime(), feedWait = new ElapsedTime();
         boolean gateArmed = false;
+        int lastSigma = 0;
+        boolean tipSolving = false;
 
         while (opModeIsActive()) {
             double dt = Math.max(loopTimer.seconds(), 1e-3);
@@ -403,6 +424,7 @@ public abstract class MatchTeleOp extends LinearOpMode {
             if (odoReset && lastGood != null) {
                 loc.setFieldPose(lastGood[0], lastGood[1], lastGood[2]);
                 if (autoActive) { autoActive = false; follower.manual(DrivePowers.zero()); }
+                mouthOdom = null;
                 tipNote = "ODOMETRY RESET (brown-out?): kept last position, tags will fix it";
             }
             if (loc.posKnown) lastGood = loc.pose();
@@ -416,14 +438,42 @@ public abstract class MatchTeleOp extends LinearOpMode {
             lastTurretDeg = turretDeg;
             readTags(limelight, red, turretDeg, turretRate, odoOk, now);
             if (loc.fixes != lastFixCount) { lastFixCount = loc.fixes; lastFixMs = now; }   // last time the tags corrected odometry
+            if (loc.wSign != 0 && loc.wSign != savedTagOrder) { savedTagOrder = loc.wSign; saveLine("tagorder " + savedTagOrder, "tagorder"); }
             double[] fp = loc.pose();                       // field x, y (in), heading (rad)
-            int sigma = loc.sigma(red);                     // our up CELL (simple tracking)
+            int sigma = loc.sigma(red);                     // our up CELL (tag heights: follows the HIVE when it tips)
+            if (sigma != lastSigma) {
+                // our up CELL changed (HIVE tipped, or TeleOp found it already tipped): the shot, the safe spots and the
+                // camera's view were all for the other CELL. Drop them; everything below redoes itself for this one.
+                if (lastSigma != 0) {
+                    tipNote = "HIVE TIPPED: now aiming at our " + (sigma < 0 ? "AUDIENCE" : "FAR") + "-side cell";
+                    driver.rumbleBlips(2);
+                    tipSolving = true;                      // no feeding until the new cell's shot is solved
+                }
+                solveSeq++; win = null; winReady = false; reqD = -1; reqSigma = 0;
+                goodSpots = new ArrayList<>();
+                lastSigma = sigma;
+            }
+            if (winReady) tipSolving = false;
             if (sigma != lastSigmaForEdge || !(driver.right_trigger > 0.2)) edgeTag = -1;
             lastSigmaForEdge = sigma;
             // shooter exit = turret pivot
             double exX = fp[0] + (TURRET_X_MM * Math.cos(fp[2]) - TURRET_Y_MM * Math.sin(fp[2])) / IN;
             double exY = fp[1] + (TURRET_X_MM * Math.sin(fp[2]) + TURRET_Y_MM * Math.cos(fp[2])) / IN;
-            double[] geo = loc.posKnown ? BiobuzzField.shotGeometry(red, sigma, exX, exY) : null;
+            // WHERE TO AIM: the middle of our up CELL's mouth where the camera last saw it (Limelight), moved with the
+            // robot by the odometry (Pedro / Pinpoint) between frames; fades to the field model once out of view.
+            double[] mModel = BiobuzzField.mouth(red, sigma);
+            double camW = 0;
+            if (mouthOdom != null && mouthSigma == sigma && loc.posKnown) {
+                double age = now - mouthSeenMs;
+                camW = age < MOUTH_HOLD_MS ? 1 : Math.max(0, (MOUTH_FADE_MS - age) / (MOUTH_FADE_MS - MOUTH_HOLD_MS));
+            }
+            double mX = mModel[0], mY = mModel[1];
+            if (camW > 0) {
+                double[] mc = loc.field(mouthOdom[0], mouthOdom[1], 0);
+                mX += camW * (mc[0] - mX);
+                mY += camW * (mc[1] - mY);
+            }
+            double[] geo = loc.posKnown ? BiobuzzField.shotGeometry(sigma, mX, mY, exX, exY) : null;
             // camera position (on the turret, CAMERA_FWD_OF_PIVOT_MM in front of the pivot)
             double camX = exX + (CAMERA_ON_TURRET ? CAMERA_FWD_OF_PIVOT_MM / IN * Math.cos(fp[2] + Math.toRadians(turretDeg)) : 0);
             double camY = exY + (CAMERA_ON_TURRET ? CAMERA_FWD_OF_PIVOT_MM / IN * Math.sin(fp[2] + Math.toRadians(turretDeg)) : 0);
@@ -454,7 +504,7 @@ public abstract class MatchTeleOp extends LinearOpMode {
             if (!spotsBusy && !fitBusy && spotsSigma != sigma) {
                 spotsBusy = true;
                 final int sg = sigma;
-                solver.submit(() -> { findSpots(red, sg); spotsBusy = false; });
+                spotSolver.submit(() -> { findSpots(red, sg); spotsBusy = false; });
             }
 
             // ================= DRIVE: sticks, or auto-drive (shoot spot / park) =================
@@ -496,7 +546,7 @@ public abstract class MatchTeleOp extends LinearOpMode {
                 driveNote = "turning to face the cell";
             } else if (shootHeld && canAuto && !safeHere && winReady && now - arrivedMs > REDRIVE_WAIT_MS) {
                 double[] best = null; double bestD = 1e9;
-                for (double[] sp : goodSpots) {
+                for (double[] sp : spotsSigma == sigma ? goodSpots : new ArrayList<double[]>()) {   // spots for THIS cell
                     double d = Math.hypot(sp[0] - fp[0], sp[1] - fp[1]);
                     if (d < bestD && clearPath(fp[0], fp[1], sp[0], sp[1])) { bestD = d; best = sp; }
                 }
@@ -602,7 +652,11 @@ public abstract class MatchTeleOp extends LinearOpMode {
                     && (Math.abs(geo[0] - reqD) > RESOLVE_IN || Math.abs(geo[1] - reqSide) > RESOLVE_DEG || sigma != reqSigma)) {
                 reqD = geo[0]; reqSide = geo[1]; reqSigma = sigma;
                 final double sd = reqD, ss = reqSide;
-                solveJob = solver.submit(() -> { win = shot.solveRobust(sd, ss); winReady = true; });
+                final long seq = solveSeq;
+                solveJob = solver.submit(() -> {
+                    CellShot.Window r = shot.solveBest(sd, ss);      // the aim + RPM with the most room (simulated)
+                    if (seq == solveSeq) { win = r; winReady = true; }
+                });
             }
             CellShot.Window w = winReady && geo != null ? win : null;
             boolean noShot = geo == null || tooClose || (winReady && win == null);
@@ -637,10 +691,11 @@ public abstract class MatchTeleOp extends LinearOpMode {
                 aim = "SEARCHING for HIVE tags (turret sweep)" + (odoOk ? "" : " -- no odometry!");
             }
             else {
-                double[] m = BiobuzzField.mouth(red, sigma);
-                double target = Math.toDegrees(BiobuzzField.wrap(Math.atan2(m[1] - exY, m[0] - exX) - fp[2]))
+                double target = Math.toDegrees(BiobuzzField.wrap(Math.atan2(mY - exY, mX - exX) - fp[2]))
                         + (w != null ? w.aimMid() : 0) + aimTrim;      // operator D-pad left/right trims this (saved)
-                aim = Math.abs(target) > limit ? "OUT OF RANGE: turn the robot" : "ON TARGET" ;
+                aim = Math.abs(target) > limit ? "OUT OF RANGE: turn the robot"
+                        : camW > 0.99 ? String.format("ON TARGET (camera %d tag%s + odometry)", mouthTags, mouthTags == 1 ? "" : "s")
+                        : camW > 0 ? "ON TARGET (camera fading, odometry)" : "ON TARGET (odometry)";
                 aimErr = clamp(target, limit) - turretDeg;
                 if (Math.abs(aimErr) > TURRET_DEADBAND_DEG / 2) tcmd = TURRET_KP * aimErr + Math.signum(aimErr) * TURRET_KS;
                 if (odoOk) tcmd -= TURRET_FF_GAIN * rate / TURRET_MAX_DEG_PER_SEC;
@@ -683,7 +738,7 @@ public abstract class MatchTeleOp extends LinearOpMode {
             // ================= STOPPER + INTAKE =================
             boolean reverseHeld = operator.right_bumper;                  // operator R1: intake REVERSE (clear a jam)
             boolean still = !odoOk || (driveSpeed < FEED_STILL_IN_S && Math.abs(rate) < MAX_SPIN_DEG_S);
-            boolean shotOk = !loc.posKnown || !noShot || trim != 0;
+            boolean shotOk = (!loc.posKnown || !noShot || trim != 0) && !tipSolving;
             boolean nearSpeed = wheelOn && Math.abs(targetRpm - rpmFilt) < Math.max(feedOk, 60);
             // the stopper opens only once we're at a safe spot and the wheel is about at speed, then stays open
             if (!shooting || reverseHeld) gateArmed = false;
@@ -702,7 +757,7 @@ public abstract class MatchTeleOp extends LinearOpMode {
                 boolean go = gateArmed && edgeOk && gateOpenFor.milliseconds() > GATE_FIRST_MS && (inWindow || feedWait.milliseconds() > FEED_MAX_WAIT_MS);
                 push = go ? FEED_POWER : 0;
                 if (go) feedWait.reset();
-                feedNote = !shotOk ? "getting to a safe spot" : !gateArmed ? "spinning up" : !edgeOk ? "waiting: far-edge tag not centred"
+                feedNote = tipSolving && geo != null ? "HIVE tipped: solving the new cell's shot" : !shotOk ? "getting to a safe spot" : !gateArmed ? "spinning up" : !edgeOk ? "waiting: far-edge tag not centred"
                         : push > 0 ? "FEEDING" : "opening stopper / recovering";
             } else if (intakeHeld) push = INTAKE_POWER;                   // L2: collect, stopper stays closed
             else push = !driverActive ? 0 : INTAKE_IDLE_POWER;            // gentle hold so balls don't roll out
@@ -748,8 +803,10 @@ public abstract class MatchTeleOp extends LinearOpMode {
             telemetry.addData("FIELD", (loc.posKnown ? String.format("x %.0f  y %.0f in  hdg %.0f deg | %s", fp[0], fp[1], Math.toDegrees(fp[2]), loc.note)
                     : odoOk ? "not found yet: point the camera at any HIVE" : "NO PINPOINT: robot-centric, default RPM") + " | start: " + startNote
                     + (tipNote.isEmpty() ? "" : " | " + tipNote));
-            telemetry.addData("HIVES", String.format("our up cell: %s | other HIVE: %s | tag order %s | cam height %s",
-                    sigma < 0 ? "AUDIENCE side" : "FAR side", loc.sigma(!red) < 0 ? "audience up" : "far up",
+            telemetry.addData("HIVES", String.format("our up cell: %s | camera view %s | other HIVE: %s | tag order %s | cam height %s",
+                    sigma < 0 ? "AUDIENCE side" : "FAR side",
+                    camW > 0 ? String.format("%.1f in off the model (%.0f%%)", mouthOffIn, 100 * camW) : "none (odometry)",
+                    loc.sigma(!red) < 0 ? "audience up" : "far up",
                     loc.wSign == 0 ? "learning" : "known", Double.isNaN(loc.camHeightIn) ? "learning" : String.format("%.1f in", loc.camHeightIn)));
             telemetry.addData("CALIBRATION", (fitBusy ? "fitting..." : fitNote) + (calNote.isEmpty() ? "" : " | " + calNote)
                     + (aimTrim != 0 ? String.format(" | aim trim %+.1f", aimTrim) : ""));
@@ -765,6 +822,7 @@ public abstract class MatchTeleOp extends LinearOpMode {
         gate.setPosition(GATE_BLOCK_POS);
         if (limelight != null) limelight.stop();
         solver.shutdownNow();
+        spotSolver.shutdownNow();
     }
 
     private static double nowMs() { return System.nanoTime() / 1e6; }
@@ -826,8 +884,21 @@ public abstract class MatchTeleOp extends LinearOpMode {
         // a turning turret blurs which way the camera pointed when the picture was taken: skip those frames
         if (odoOk && Math.abs(turretRate) < TURRET_STILL_DEG_S) {
             double capture = now - r.getStaleness() - r.getCaptureLatency() - r.getTargetingLatency();
-            loc.frame(capture, obs, Math.toRadians(turretDeg), TURRET_X_MM / IN, TURRET_Y_MM / IN,
-                    CAMERA_ON_TURRET ? CAMERA_FWD_OF_PIVOT_MM / IN : 0, Math.toRadians(CAMERA_YAW_OFFSET_DEG));
+            double turretAtCapture = Math.toRadians(turretDeg - turretRate * (now - capture) / 1000);   // where it pointed THEN
+            double pivF = TURRET_X_MM / IN, pivL = TURRET_Y_MM / IN, camF = CAMERA_ON_TURRET ? CAMERA_FWD_OF_PIVOT_MM / IN : 0;
+            double camYaw = Math.toRadians(CAMERA_YAW_OFFSET_DEG);
+            loc.frame(capture, obs, turretAtCapture, pivF, pivL, camF, camYaw);
+            // our up CELL as the camera sees it (any of its tags: from a corner only the far one may show). Stored in
+            // odometry coordinates, so the odometry carries it while the robot and turret move between frames.
+            int sgNow = loc.sigma(red);
+            int cl = BiobuzzField.clusterOf(red ? (sgNow < 0 ? 34 : 30) : (sgNow > 0 ? 42 : 38));
+            double[] off = loc.clusterOffset(capture, obs, cl, turretAtCapture, pivF, pivL, camF, camYaw);
+            if (off != null && Math.hypot(off[0], off[1]) < MOUTH_MAX_OFF_IN) {
+                double[] m = BiobuzzField.mouth(red, sgNow), mo = loc.toOdom(m[0] + off[0], m[1] + off[1], 0);
+                if (mouthOdom == null || mouthSigma != sgNow || now - mouthSeenMs > MOUTH_FADE_MS) mouthOdom = new double[]{mo[0], mo[1]};
+                else { mouthOdom[0] += MOUTH_FILTER * (mo[0] - mouthOdom[0]); mouthOdom[1] += MOUTH_FILTER * (mo[1] - mouthOdom[1]); }
+                mouthSigma = sgNow; mouthSeenMs = now; mouthTags = (int) off[2]; mouthOffIn = Math.hypot(off[0], off[1]);
+            }
         }
         return true;
     }

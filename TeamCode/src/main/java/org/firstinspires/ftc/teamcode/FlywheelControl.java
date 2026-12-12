@@ -22,6 +22,13 @@ class FlywheelControl {
     static final double MAX_KP = 0.006, I_MAX = 0.15;
     static final double FULL_TPS = 150;      // this far below target = full power
     static final double OVER_TPS = 120;      // this far above target = power off
+    // Shooting gains (Match TeleOp + Auto Shooter). Simulated over wheel inertia 1.2-3.5e-4 kg m^2, friction 0-1.2 V,
+    // kV off by +-5%, battery 11.6-12.8 V, 20-40 ms loops, encoder noise: exit-speed error RMS 16.8 -> 9.4 RPM,
+    // worst 50 -> 29 RPM, 1.60 -> 1.72 balls/s vs kP .0025 with the integral frozen while shooting.
+    static final double SHOOT_KP = 0.003, SHOOT_KI = 0.003;
+    // While feeding, the integral still learns, but only within this band: it removes the steady offset a P-only loop
+    // leaves (battery, friction), and a ball's dip (bigger than this) can't wind it up.
+    static final double I_BAND_TPS = 25;
 
     // All in motor power at 12 V
     double kS, kV, kP, kI;
@@ -41,7 +48,7 @@ class FlywheelControl {
         double scale = 12 / Math.max(volts, 9);
         double out = (base + integral) * scale;
         boolean stuckHigh = out >= 1 && e > 0, stuckLow = out <= 0 && e < 0;
-        if (!feeding && !stuckHigh && !stuckLow) {
+        if ((!feeding || Math.abs(e) < I_BAND_TPS) && !stuckHigh && !stuckLow) {
             integral = Math.max(-I_MAX, Math.min(I_MAX, integral + kI * e * Math.min(dt, 0.1)));
         }
         return Math.max(0, Math.min(1, out));
