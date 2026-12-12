@@ -121,9 +121,9 @@ public abstract class MatchTeleOp extends LinearOpMode {
         telemetry.setMsTransmissionInterval(100);
         final boolean red = isRedAlliance();
         final double allianceFwd = red ? 0 : Math.PI;           // "away from the drivers" in field terms (position / heading)
-        // Field-centric STICK direction. RED is flipped 180 deg from allianceFwd (team, Dec 12: red drove backwards on the
-        // field). Only the sticks use this; the position, heading, turret aim and SHARE reset still use allianceFwd.
-        final double stickFwd = red ? allianceFwd + Math.PI : allianceFwd;
+        // Field-centric STICK direction. Only the sticks use this; position, heading, turret aim and the SHARE reset use
+        // allianceFwd. (Dec 12: a 180 deg flip for red was tried and drove wrong on the robot -> back to allianceFwd.)
+        final double stickFwd = allianceFwd;
         Gamepad driver = SWAP_CONTROLLERS ? gamepad2 : gamepad1;
         Gamepad operator = SWAP_CONTROLLERS ? gamepad1 : gamepad2;
         final FieldLocalizer loc = sh.loc;

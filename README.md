@@ -1,3 +1,9 @@
+## PEAK FTC 2026-27 (BIOBUZZ)
+
+Team docs: **[Robot code guide](docs/ROBOT_GUIDE.md)** (what to run, controls, all current values) · **[Work log](docs/WORK_LOG.md)** (what we tried, what broke, what worked) · **[Session transcripts](docs/sessions/)** (robot-code conversations with Claude). Our code is in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode/`.
+
+---
+
 ## NOTICE
 
 This repository contains the public FTC SDK for the CENTERSTAGE (2023-2024) competition season.

@@ -55,7 +55,10 @@ class TrackingShooter {
     // Shooting distance (team field test, Dec 12): 40 in goes in, closer missed. R2 / the autos shoot from
     // FAV_DIST_IN or farther; SHOOT_DIST_SLOP_IN lets a spot that stops a little short still count.
     static final double FAV_DIST_IN = 40, SHOOT_DIST_SLOP_IN = 3, MIN_SHOT_IN = FAV_DIST_IN - SHOOT_DIST_SLOP_IN;
-    static final double SPINUP_GIVEUP_MS = 1500;     // open the stopper after this even if the wheel never got close
+    /** EVERY shot (TeleOp R2 + all autos) at this RPM, from anywhere: the RPM calculation is ignored (team, Dec 12).
+     *  Operator D-pad up/down still trims +-50 on top. Set to Double.NaN to go back to the calculated RPM. */
+    static final double FIXED_RPM = 1760;
+    static final double SPINUP_GIVEUP_MS = 1500;     // spin-up allowance in the autos' volley time limit (the stopper no longer opens without speed)
     static final double LL_STALE_RESTART_MS = 1500;  // Limelight sent nothing new this long: restart it (every 3 s at most)
     // Aim at where the camera SEES our up CELL: trusted fully this long after its tags were last seen, then fades back
     // to the field model; a view farther than MOUTH_MAX_OFF_IN from the model is ignored (wrong tags / wrong order).
@@ -504,6 +507,7 @@ class TrackingShooter {
             // the formula covers every spot 39+ in out, even where the simulator finds no clean shot (team, Dec 12)
             double fAt = geo != null ? shot.formulaRpmAt(geo[0], geo[1]) : Double.NaN;
             double base = reachable ? shot.rpm(w) : !Double.isNaN(fAt) ? fAt : targetRpm > 0 ? targetRpm - trim : outtakeRpm;
+            if (!Double.isNaN(FIXED_RPM)) base = FIXED_RPM;   // fixed RPM: the calculation is ignored
             double want = Math.max(0, Math.min(ShotModel.MAX_RPM, base + trim));
             if (step != 0 || Math.abs(want - targetRpm) > 8) targetRpm = want;
         }
