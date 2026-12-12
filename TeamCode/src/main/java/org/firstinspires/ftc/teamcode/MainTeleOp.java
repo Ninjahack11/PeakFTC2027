@@ -170,8 +170,8 @@ public abstract class MainTeleOp extends LinearOpMode {
     // ---------- Gate servo ----------
     static final String GATE_NAME = "gate";
     static final double GATE_STEP = 0.05;
-    static double GATE_BLOCK_POS = 0.16;    // stopper CLOSED
-    static double GATE_OPEN_POS = 0.0;      // stopper OPEN
+    static double GATE_BLOCK_POS = 0.16;    // stopper CLOSED (team checked on the robot, Dec 13)
+    static double GATE_OPEN_POS = 0.0;      // stopper OPEN (team checked on the robot, Dec 13)
 
     // ---------- Fire-all sequence ----------
     static final int BALLS_PER_BURST = 4;

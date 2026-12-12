@@ -105,8 +105,8 @@ class AutoShot {
         for (String line : ReadWriteFile.readFile(f).split("\n")) {
             String[] p = line.trim().split(" ");
             try {
-                if (p[0].equals("make2") && p.length >= 4) makes.add(new double[]{Double.parseDouble(p[1]), Double.parseDouble(p[2]), Double.parseDouble(p[3])});
-                if ((p[0].equals("shot") || p[0].equals("make")) && p.length >= 3) makes.add(new double[]{Double.parseDouble(p[1]), 0, Double.parseDouble(p[2])});
+                // only "make3" (measured geometry, Dec 12); older make2 / make / shot lines are ignored
+                if (p[0].equals("make3") && p.length >= 4) makes.add(new double[]{Double.parseDouble(p[1]), Double.parseDouble(p[2]), Double.parseDouble(p[3])});
             } catch (NumberFormatException ignored) { }
         }
         boolean[] used = new boolean[makes.size()];

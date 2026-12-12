@@ -53,4 +53,8 @@ public class RedBottomGardenPaths implements GardenPaths {
     public Path parkloadingzoneendnearertheHIVE() {
         return Paths.curve(backtotheshootingspot, parkControl1, parkControl2, parkloadingzoneendnearertheHIVE).constant(parkloadingzoneendnearertheHIVE);
     }
+
+    public Path parkFrom(Pose from) {
+        return Paths.curve(from, parkControl1, parkControl2, parkloadingzoneendnearertheHIVE).constant(parkloadingzoneendnearertheHIVE);
+    }
 }

@@ -59,7 +59,10 @@ class CellShot {
 
     /** Driver feedback: every RPM came out a little high on the field -> all shots 3% lower. Saved makes are stored
      *  divided by this (see makeRpmToSave), so a make saved from now on is reproduced exactly. */
-    static final double RPM_SCALE = 1.0;            // was 0.97: the real cause was the exit height (now 15 in)
+    // ONE number for ALL shots (TeleOp + autos): every target RPM is multiplied by it. 1.0 = the model as is (the Dec 13
+    // "big overshoot" was an unplugged wheel encoder, not the math). Saved on the robot as "rpmscale" in
+    // peak_shooter.txt (operator L1 + D-pad up/down).
+    static double RPM_SCALE = 1.0;
     static double makeRpmToSave(double rpmThatWentIn) { return rpmThatWentIn / RPM_SCALE; }
 
     double rpm(Window w) { return w.vMid() * rpmPerSpeed * RPM_SCALE; }

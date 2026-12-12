@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode;
 
+import com.pedropathing.api.Paths;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
@@ -12,10 +13,15 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 /**
  * Non-garden auto (the partner position). BlueBottomAuto / RedTopAuto pick the route (ShootParkPaths).
  *
- * NO SHOT: this wall is BEHIND our up-CELL (its opening faces the other wall), and CellShot finds no shot from here.
- * The only scoring spots are in front of the cell, where a garden-side partner works, so this auto does not shoot:
- *  1. Pull off the wall (LEAVE)             shooter OFF, intake HOLD keeps the 4 preloads for TeleOp
- *  2. Park at the wall end of the loading zone (PARK), leaving the hive end for the garden robot
+ * This wall starts BEHIND our up-CELL. If the garden robot TIPS our HIVE, our up-CELL flips to THIS side and faces
+ * this wall: then we can shoot from right here, with Match TeleOp's shooting (TrackingShooter: same tracking, aim,
+ * RPM and feeding), from the tested 40 in spot straight in front of it (about 1 in off our start wall).
+ *  1. Pull off the wall (LEAVE), turret looking at our HIVE (wheel idling)
+ *  2. Watch for the TIP (our HIVE's tags, from their heights). Seen with SHOOT_MIN_LEFT_S (15 s) or more left:
+ *     back to the 40 in spot, shoot all 4, then rush to park.
+ *  3. 15 s left and no TIP seen (no tags of our HIVE's new up-CELL): park, preloads kept for TeleOp.
+ *  PARK: just over the LOADING ZONE line (manual: "at least partially in the LOADING ZONE", checked at the end of
+ *  AUTO), at the zone's audience-side corner, so the garden robot has the zone's HIVE end to park in.
  *
  * Before INIT: turret CENTRED, robot square against its wall, 4 preloads. Don't touch it after INIT.
  */
@@ -25,10 +31,13 @@ public abstract class ShootParkAuto extends LinearOpMode {
     protected abstract String label();
 
     static double START_DELAY_MS = 0;     // wait before moving (e.g. to let the partner go first)
+    static double AUTO_S = 30;
+    static double SHOOT_MIN_LEFT_S = 15;  // start shooting only with this much AUTO left (team plan)
+    static double BAIL_TO_PARK_S = 24;    // past this, stop whatever it's doing and park (park is ~45 in, ~3 s)
+    static double SETTLE_MS = 250;
     static final double DRIVE_TIMEOUT_MS = 3500, PARK_TIMEOUT_MS = 5000, AT_POSE_IN = 1.5;
-    static double BAIL_TO_PARK_S = 24;
 
-    private enum Step { DELAY, PULL_OFF, PARK, DONE }
+    private enum Step { DELAY, PULL_OFF, WATCH, TO_SPOT, SETTLE, SHOOT, BACK_OUT, PARK, DONE }
 
     private Follower follower;
 
@@ -37,44 +46,57 @@ public abstract class ShootParkAuto extends LinearOpMode {
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
 
         ShootParkPaths paths = route();
+        final boolean red = paths.start().x() < 72;
         follower = Constants.create(hardwareMap);
-        AutoMechanisms mech = new AutoMechanisms();
-        mech.init(hardwareMap);
+        AutoShooter gun = new AutoShooter(follower, red);
+        TrackingShooter sh = gun.sh;
+
+        final int startSigma = red ? BiobuzzField.RED_START_SIGMA : BiobuzzField.BLUE_START_SIGMA;
+        final int tippedSigma = -startSigma;                         // after a TIP our up CELL faces THIS wall
+        Pose spot = AutoShooter.shootSpot(red, tippedSigma);
         Path pullOff = paths.pulloffthewall();
+        Path toSpot = Paths.line(paths.pullOffPose(), spot).linear(paths.pullOffPose(), spot);
+        Path backOut = Paths.line(spot, paths.pullOffPose()).constant(paths.pullOffPose());   // off the wall before the drive along it
         Path park = paths.park();
 
         Thread.sleep(500);
-        follower.setPose(paths.start());
+        gun.init(hardwareMap, paths.start());
 
         while (opModeInInit()) {
-            follower.update();
+            gun.initLoop();
             telemetry.addLine(label());
             telemetry.addLine("Turret CENTRED? Robot against the wall at its start tile? 4 preloads? Don't touch it now.");
             telemetry.addData("Pose", GardenAuto.fmt(follower.pose()));
             telemetry.addData("Start should be", GardenAuto.fmt(paths.start()));
-            telemetry.addData("Plan", "LEAVE + PARK (no shot from this wall: it's behind the up-cell). Preloads kept for TeleOp.");
+            telemetry.addData("Plan", "LEAVE, watch for the TIP; tipped with %.0f+ s left: shoot 4 from %s, then park. Else park.",
+                    SHOOT_MIN_LEFT_S, GardenAuto.fmt(spot));
+            telemetry.addData("Park", "%s (just over the LOADING ZONE line)", GardenAuto.fmt(paths.parkPose()));
+            telemetry.addData("Calibration", "%d saved makes | %s", sh.savedMakes, sh.fitBusy ? "fitting... (wait before START)" : sh.fitNote);
+            telemetry.addData("Limelight", sh.limelight == null ? "NOT FOUND: can't see a TIP, will just park" : sh.limelight.isConnected() ? "connected" : "NOT CONNECTED");
             telemetry.update();
         }
         if (isStopRequested()) return;
 
-        follower.setPose(paths.start());
-        follower.hold(paths.start());
-        ElapsedTime match = new ElapsedTime(), stepTimer = new ElapsedTime(), loop = new ElapsedTime();
+        gun.setStart(paths.start());
+        ElapsedTime match = new ElapsedTime(), stepTimer = new ElapsedTime();
         Step step = Step.DELAY;
-        mech.shooterOn = false;
-        mech.intakeMode = AutoMechanisms.IntakeMode.HOLD;
+        gun.spinUp = false;
+        gun.intake = TrackingShooter.Intake.HOLD;
+        int fired = 0;
 
         while (opModeIsActive()) {
-            double dt = Math.max(loop.seconds(), 1e-3);
-            loop.reset();
-            follower.update();
-            PoseHandoff.savePedro(paths.start().x() < 72, follower.pose().x(), follower.pose().y(), follower.pose().heading());   // for Match TeleOp
+            gun.update();
+            PoseHandoff.savePedro(red, follower.pose().x(), follower.pose().y(), follower.pose().heading());   // for Match TeleOp
+            double t = match.seconds(), left = AUTO_S - t;
+            boolean tipped = sh.loc.sigma(red) == tippedSigma;      // our HIVE's tags (heights) say it tipped
 
-            if (match.seconds() > BAIL_TO_PARK_S && step.ordinal() < Step.PARK.ordinal()) {
-                mech.volley = AutoMechanisms.Volley.IDLE;
-                mech.shooterOn = false;
-                follower.follow(park);
-                step = Step.PARK; stepTimer.reset();
+            // until shooting: turret on where our up CELL will be after a TIP (the HIVE side facing us), so its tags show
+            if (step.ordinal() <= Step.WATCH.ordinal()) gun.holdTurretDeg = gun.turretToward(red, tippedSigma);
+
+            // Safety: running out of time -> stop and park now
+            if (t > BAIL_TO_PARK_S && step.ordinal() < Step.BACK_OUT.ordinal() && step != Step.DELAY && step != Step.PULL_OFF) {
+                gun.stopVolley();
+                step = step.ordinal() >= Step.TO_SPOT.ordinal() ? startBackOut(gun, backOut, stepTimer) : startPark(gun, park, stepTimer);
             }
 
             switch (step) {
@@ -86,9 +108,41 @@ public abstract class ShootParkAuto extends LinearOpMode {
                     break;
                 case PULL_OFF:
                     if (arrived(paths.pullOffPose(), stepTimer, DRIVE_TIMEOUT_MS)) {
-                        follower.follow(park);
-                        step = Step.PARK; stepTimer.reset();
+                        follower.hold(paths.pullOffPose());
+                        gun.spinUp = false;
+                        step = Step.WATCH; stepTimer.reset();
                     }
+                    break;
+                case WATCH:
+                    if (tipped && left >= SHOOT_MIN_LEFT_S) {
+                        gun.spinUp = true;                            // full speed on the way (TeleOp: R2 while driving)
+                        gun.holdTurretDeg = Double.NaN;               // track our (new) up CELL
+                        follower.follow(toSpot);
+                        step = Step.TO_SPOT; stepTimer.reset();
+                    } else if (left < SHOOT_MIN_LEFT_S) {
+                        step = startPark(gun, park, stepTimer);       // 15 s left, no TIP seen: park
+                    }
+                    break;
+                case TO_SPOT:
+                    if (arrived(spot, stepTimer, DRIVE_TIMEOUT_MS)) {
+                        follower.hold(spot);
+                        step = Step.SETTLE; stepTimer.reset();
+                    }
+                    break;
+                case SETTLE:
+                    if (stepTimer.milliseconds() >= SETTLE_MS) {
+                        gun.startVolley(4);
+                        step = Step.SHOOT; stepTimer.reset();
+                    }
+                    break;
+                case SHOOT:
+                    if (gun.volleyDone()) {
+                        fired = gun.volleyFired();
+                        step = startBackOut(gun, backOut, stepTimer);   // rush to park
+                    }
+                    break;
+                case BACK_OUT:
+                    if (arrived(paths.pullOffPose(), stepTimer, DRIVE_TIMEOUT_MS)) step = startPark(gun, park, stepTimer);
                     break;
                 case PARK:
                     if (arrived(paths.parkPose(), stepTimer, PARK_TIMEOUT_MS)) {
@@ -100,16 +154,33 @@ public abstract class ShootParkAuto extends LinearOpMode {
                     break;
             }
 
-            mech.update(dt);
-
-            telemetry.addData("Step", "%s (%.1f s)", step, match.seconds());
+            telemetry.addData("Step", "%s (%.1f s, %.1f left)", step, t, Math.max(0, left));
             telemetry.addData("Pose", GardenAuto.fmt(follower.pose()));
-            telemetry.addData("Shooter", "%s | %.0f / %.0f RPM | volley %s %d/%d",
-                    mech.shooterOn ? "ON" : "OFF", mech.rpm, mech.targetRpm, mech.volley, mech.volleyShots, mech.volleyBalls);
-            telemetry.addData("Loop", "%.0f ms", dt * 1000);
+            telemetry.addData("HIVE", tipped ? "TIPPED: our up cell faces us" : "not tipped (up cell behind the HIVE)");
+            telemetry.addData("Shooter", gun.status());
+            telemetry.addData("Fired", "%d", fired);
+            telemetry.addData("Turret", "%.1f deg | %s", sh.turretDeg, sh.aim);
             telemetry.update();
         }
-        mech.stopAll();
+        gun.stop();
+    }
+
+    private Step startBackOut(AutoShooter gun, Path backOut, ElapsedTime stepTimer) {
+        gun.spinUp = false;
+        gun.holdTurretDeg = 0;                // back to centre: TeleOp keeps the same encoder zero
+        gun.intake = TrackingShooter.Intake.HOLD;
+        follower.follow(backOut);
+        stepTimer.reset();
+        return Step.BACK_OUT;
+    }
+
+    private Step startPark(AutoShooter gun, Path park, ElapsedTime stepTimer) {
+        gun.spinUp = false;
+        gun.holdTurretDeg = 0;
+        gun.intake = TrackingShooter.Intake.HOLD;
+        follower.follow(park);
+        stepTimer.reset();
+        return Step.PARK;
     }
 
     private boolean arrived(Pose target, ElapsedTime t, double timeoutMs) {

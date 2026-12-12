@@ -19,4 +19,6 @@ interface GardenPaths {
     Path backawayfromthewall();
     Path backtotheshootingspot();
     Path parkloadingzoneendnearertheHIVE();
+    /** Same park curve (same control points), starting from wherever the auto shot from. */
+    Path parkFrom(Pose from);
 }

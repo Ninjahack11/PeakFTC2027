@@ -26,7 +26,10 @@ class ShotModel {
     // spinning with the DIFFERENCE: its bottom (big wheel) moves faster than its top -> backspin.
     static final double WHEEL_DIAMETER_MM = 4 * 25.4, ROLLER_DIAMETER_MM = 2 * 25.4, ROLLER_SPEED_RATIO = 28.0 / 18.0;
     static final double ROLLER_EDGE = ROLLER_SPEED_RATIO * ROLLER_DIAMETER_MM / WHEEL_DIAMETER_MM;
-    static final double NO_SLIP = 0.9;               // the ONE estimate: grip / squish losses (a saved shot measures it)
+    // The ONE estimate: grip / squish losses. 0.9 made the field shots hit the tags (too slow, Dec 12); 1800 RPM is what
+    // went in at ~2 ft -> 0.585 (+54% RPM). A saved make (operator CROSS / Auto Shooter RB) replaces this with the truth.
+    // Dec 12 later: 0.585 OVERSHOT far and close once tracking was fixed (the "hit the tags" test had bad positions) -> 0.72 (-19% RPM)
+    static final double NO_SLIP = 0.72;
     static final double GRIP = (1 + ROLLER_EDGE) / 2 * NO_SLIP;
     /** Ball spin speed at its surface / ball speed: (bottom - top) / (bottom + top) = 0.125 backspin. */
     static final double SPIN_RATIO = (1 - ROLLER_EDGE) / (1 + ROLLER_EDGE);
