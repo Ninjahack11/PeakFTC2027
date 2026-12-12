@@ -57,8 +57,13 @@ class CellShot {
         double aimHalf() { return (aimHi - aimLo) / 2; }
     }
 
-    double rpm(Window w) { return w.vMid() * rpmPerSpeed; }
-    double halfWindowRpm(Window w) { return (w.vHi - w.vLo) / 2 * rpmPerSpeed; }
+    /** Driver feedback: every RPM came out a little high on the field -> all shots 3% lower. Saved makes are stored
+     *  divided by this (see makeRpmToSave), so a make saved from now on is reproduced exactly. */
+    static final double RPM_SCALE = 0.97;
+    static double makeRpmToSave(double rpmThatWentIn) { return rpmThatWentIn / RPM_SCALE; }
+
+    double rpm(Window w) { return w.vMid() * rpmPerSpeed * RPM_SCALE; }
+    double halfWindowRpm(Window w) { return (w.vHi - w.vLo) / 2 * rpmPerSpeed * RPM_SCALE; }
 
     /** Robot shooter exit dIn inches (level) from the mouth centre, sideDeg to the side of straight-in. null = no clean shot. */
     Window solve(double dIn, double sideDeg) { return solve(dIn, sideDeg, launchDeg); }

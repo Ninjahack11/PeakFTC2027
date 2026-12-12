@@ -523,7 +523,7 @@ public class TurretShooterTest extends LinearOpMode {
             // ---------- Calibration: save a shot that went in ----------
             if (pressed(gamepad1.right_bumper, 7)) {
                 if (d > 0 && wheelOn && targetRpm > 500) {
-                    makes.add(new double[]{distSmooth, side, targetRpm});
+                    makes.add(new double[]{distSmooth, side, CellShot.makeRpmToSave(targetRpm)});
                     holdRpm = targetRpm;                             // keep the wheel at this RPM after the refit
                     scheduleFit();
                     double[] g = makesNear(distSmooth, side);

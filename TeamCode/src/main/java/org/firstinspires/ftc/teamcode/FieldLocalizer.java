@@ -24,11 +24,15 @@ class FieldLocalizer {
     }
 
     // ---- tuning ----
-    static final double POS_GAIN = 0.35;          // how far each good frame pulls the position (1 = jump to it)
-    static final double HEAD_GAIN = 0.03;         // heading pull per good 3+ tag frame (heading comes mostly from the IMU)
+    // How far each frame pulls the position toward what the tags say (1 = jump to it). Weighted by how good the frame
+    // is: 2+ tags that agree, close in = trust it almost fully (re-calibrates every time it sees them); 1 tag or far = less.
+    static final double POS_GAIN_GOOD = 0.75, POS_GAIN = 0.45, FAR_IN = 100, FAR_SCALE = 0.6, GOOD_FIT_IN = 1.5;
+    static final double HEAD_GAIN = 0.08;         // heading pull per good 3+ tag frame (heading comes mostly from the IMU)
     static final double HEAD_GAIN_FIRST = 0.3;    // ...while the heading is still unknown
     static final double OUTLIER_IN = 15;          // a fix this far from where we think we are is suspicious...
     static final int OUTLIER_FRAMES = 6;          // ...unless it happens this many frames in a row
+    static final double STALE_FIX_MS = 3000;      // no fix this long (odometry may have drifted): believe a jump after 2
+    private double lastFixCaptureMs = Double.NEGATIVE_INFINITY;
     static final double MAX_RANGE_IN = 150;
     static final double MAX_TURN_DEG_S = 120;     // ignore frames while spinning faster than this (blur + timing)
     static final int TIP_FRAMES = 4;              // frames in a row before believing a HIVE tipped
@@ -216,16 +220,20 @@ class FieldLocalizer {
         double ex = rX - predicted[0], ey = rY - predicted[1], jump = Math.hypot(ex, ey);
         lastJumpIn = jump;
         if (posKnown && jump > OUTLIER_IN) {
-            if (++outliers < OUTLIER_FRAMES) { rejected++; note = String.format("ignored a %.0f in jump", jump); return; }
+            int need = captureMs - lastFixCaptureMs > STALE_FIX_MS ? 2 : OUTLIER_FRAMES;
+            if (++outliers < need) { rejected++; note = String.format("ignored a %.0f in jump", jump); return; }
             headFrames = 0;   // the jump repeated: we were really off -> let the heading re-converge fast too
             note = String.format("re-localized (%.0f in jump)", jump);
         }
         outliers = 0;
-        double g = posKnown ? POS_GAIN : 1;
+        double range = 0;
+        for (Obs t : obs) if (BiobuzzField.isTag(t.id)) range = Math.max(range, Math.hypot(t.fwd, t.left));
+        double g = !posKnown ? 1 : (fix[3] >= 2 && fix[2] < GOOD_FIT_IN ? POS_GAIN_GOOD : POS_GAIN) * (range > FAR_IN ? FAR_SCALE : 1);
         dX += g * ex;
         dY += g * ey;
         posKnown = true;
         fixes++;
+        lastFixCaptureMs = captureMs;
         note = String.format("%d tags, fit %.1f in", lastTags, fix[2]);
     }
 
