@@ -45,6 +45,8 @@ class TagTurretTracker {
     boolean aimAtOpening = false;   // true = aim at the cell's opening instead of the tags (a few inches closer to us)
     double shotDistIn = 0;          // turret pivot to the middle of the opening
     double offAxisDeg = 0;          // how far to the side of the cell we are (0 = straight in front)
+    double aimOffsetDeg = 0;        // extra aim, + = LEFT (Auto Shooter sets it from CellShot; 0 = unchanged behavior)
+    double aimErrDeg = 99;          // how far the turret is from its target this loop (read-only, for Auto Shooter)
     String poseSource = "ODOMETRY";
     double pitchDeg = CAMERA_PITCH_DEG;
     AutoAngle auto = null;          // set this to measure the camera angle from the tags
@@ -257,6 +259,8 @@ class TagTurretTracker {
         this.distIn = distIn;
 
         // ---------- Turret power ----------
+        if (!Double.isNaN(target)) target += aimOffsetDeg;
+        aimErrDeg = 99;
         cmd = 0;
         locked = false;
         double limit = TURRET_LIMIT_DEG - TURRET_LIMIT_MARGIN_DEG;
@@ -269,6 +273,7 @@ class TagTurretTracker {
         } else {
             status = source + (Math.abs(target) > limit ? " | OUT OF RANGE: turn robot" : "");
             double err = clamp(target, limit) - turretDeg;
+            aimErrDeg = err;
             locked = Math.abs(target) <= limit && Math.abs(err) < AIM_TOLERANCE_DEG;
             if (Math.abs(err) > TURRET_DEADBAND_DEG) cmd = TURRET_KP * err + Math.signum(err) * KS;
             if (odoOk) cmd -= TURRET_FF_GAIN * turnRateDeg / TURRET_MAX_DEG_PER_SEC;   // cancel out the robot turning

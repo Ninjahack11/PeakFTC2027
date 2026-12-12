@@ -24,6 +24,15 @@ android {
     }
 }
 
+repositories {
+    maven { url = 'https://maven.brott.dev/' }               // FTC Dashboard
+    maven { url = 'https://repo.dairy.foundation/releases' } // AdvantageScope Lite
+}
+
 dependencies {
     implementation project(':FtcRobotController')
+    // Live graphs + field view. Open http://192.168.43.1:8080/dash (Dashboard)
+    // or http://192.168.43.1:8080/as/ (AdvantageScope) while on the robot's Wi-Fi.
+    implementation 'com.acmerobotics.dashboard:dashboard:0.6.0'
+    implementation 'page.j5155.AdvantageScope:lite:v26.0.0'
 }
