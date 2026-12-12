@@ -7,7 +7,7 @@ import com.pedropathing.paths.Path;
 
 /**
  * Exported from the Pedro Pathing Visualizer (Blue_Top_Garden.pp.json).
- * Only change from the export: the class was called "Paths", which clashes with com.pedropathing.api.Paths
+ * Changes from the export: the shooting spot is y 115 (CellShot: robust +-79 RPM there vs +-24 at 121.5), and the class was called "Paths", which clashes with com.pedropathing.api.Paths
  * and does not compile, so it is now BlueTopGardenPaths. Field coordinates in inches, headings in degrees.
  */
 public class BlueTopGardenPaths implements GardenPaths {
@@ -21,7 +21,7 @@ public class BlueTopGardenPaths implements GardenPaths {
     public final Pose intakegardenpollendriveintothecorner = poseFactory.of(132, 132, 360);
     public final Pose backawayfromthewall = poseFactory.of(110, 121.5, 360);
     private final Pose backtotheshootingspotStart = poseFactory.of(110, 121.5, 360);
-    public final Pose backtotheshootingspot = poseFactory.of(82.54, 121.5, 270);
+    public final Pose backtotheshootingspot = poseFactory.of(82.54, 115, 270);   // 6.5 in closer than the pull-off spot: robust shot
     public final Pose parkloadingzoneendnearertheHIVE = poseFactory.of(131.5, 51, 270);
     private final Pose parkloadingzoneendnearertheHIVEControl1 = poseFactory.of(118, 110, 0);
     private final Pose parkloadingzoneendnearertheHIVEControl2 = poseFactory.of(120, 72, 0);

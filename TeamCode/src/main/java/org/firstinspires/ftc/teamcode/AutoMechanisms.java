@@ -16,7 +16,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  * so auto and TeleOp always behave the same. Gains from Shooter Tune are used if it has been run.
  *
  * Volley (one call to startVolley):
- *   SPINUP   stopper CLOSED, wait until the wheel is within FEED_OK_RPM (or SPINUP_TIMEOUT_MS)
+ *   SPINUP   stopper CLOSED, wait until the wheel is within the feed window (or SPINUP_TIMEOUT_MS)
  *   OPENING  stopper OPEN, wait STOPPER_OPEN_MS for the servo to move
  *   FEEDING  intake pushes a ball ONLY while the wheel is within FEED_OK_RPM, so every ball leaves at the
  *            right speed. Ends FIRE_END_AFTER_LAST_MS after the last expected ball, or after FEED_MAX_MS.
@@ -25,10 +25,13 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 class AutoMechanisms {
     // ---------- Timing ----------
     static final double SPINUP_TIMEOUT_MS = 2000;   // fire anyway if the wheel never settles
-    static final double STOPPER_OPEN_MS = 200;      // stopper servo travel time before pushing balls
+    static final double STOPPER_OPEN_MS = 600;      // stopper open time before any ball is pushed (Auto Shooter's GATE_FIRST_MS)
     static final double FEED_MAX_MS = 3000;         // longest a volley can take (a stuck ball can't stall the auto)
     static final double FIRE_END_AFTER_LAST_MS = 250;
-    static final double FEED_OK_RPM = 40;           // at 55 deg the hit window is about +-40 to +-60 RPM
+    static final double FEED_OK_RPM = 40, FEED_MIN_RPM = 15;   // feed gate: 60% of the shot's hit window, kept in 15..40 RPM
+    static final double SPEED_FILTER = 0.3;         // smoothing of the measured RPM for the feed gate (as in Auto Shooter)
+    static final double RECOVER_RPM = 80;           // shooting and this far below target -> full power to recover (Auto Shooter)
+    static final double FEED_POWER = 1.0;           // intake power while feeding: full, so the LAST ball reaches the wheel
     static final double READY_HOLD_MS = 100;        // wheel must stay in the window this long before the first ball
 
     enum IntakeMode { OFF, HOLD, COLLECT }
@@ -44,6 +47,8 @@ class AutoMechanisms {
     IntakeMode intakeMode = IntakeMode.HOLD;
     Volley volley = Volley.IDLE;
     double turretAimDeg = 0;          // + = left, 0 = straight ahead (turret centred at INIT)
+    double feedOkRpm = FEED_OK_RPM;   // set per volley from the shot's hit window
+    double rpmFilt = 0;
 
     // shooter gains (power per tick/s), from MainTeleOp or Shooter Tune
     private double gS = 0, gV = kV, gP = kP, gI = kI;
@@ -89,6 +94,12 @@ class AutoMechanisms {
 
     /** Spin up, open the stopper, feed until `balls` shots are seen (or FEED_MAX_MS). */
     void startVolley(int balls) {
+        startVolley(balls, Double.NaN);
+    }
+
+    /** halfWindowRpm = the shot's hit window (from AutoShot); the feed gate is 60% of it, within 15..40 RPM. */
+    void startVolley(int balls, double halfWindowRpm) {
+        feedOkRpm = Double.isNaN(halfWindowRpm) ? FEED_OK_RPM : Math.max(FEED_MIN_RPM, Math.min(FEED_OK_RPM, 0.6 * halfWindowRpm));
         shooterOn = true;
         volleyBalls = balls;
         volleyShots = 0;
@@ -104,8 +115,8 @@ class AutoMechanisms {
         double velocity = outtake.getVelocity();
         double error = tps - velocity;
         rpm = velocity * 60.0 / (TICKS_PER_REV * GEAR_RATIO);
-        double errRpm = targetRpm - rpm;
-        boolean inWindow = shooterOn && Math.abs(errRpm) <= FEED_OK_RPM;
+        rpmFilt = shooterOn ? rpmFilt + SPEED_FILTER * (rpm - rpmFilt) : rpm;
+        boolean inWindow = shooterOn && Math.abs(targetRpm - rpmFilt) <= feedOkRpm;
         if (!inWindow) readyTimer.reset();
 
         // ---------- Volley steps ----------
@@ -138,7 +149,7 @@ class AutoMechanisms {
 
         // ---------- Intake ----------
         double ip;
-        if (feeding) ip = pushing ? FEED_INTAKE_POWER : 0;          // wait for the wheel between balls
+        if (feeding) ip = pushing ? FEED_POWER : 0;                 // wait for the wheel between balls
         else if (intakeMode == IntakeMode.COLLECT) ip = INTAKE_POWER;
         else if (intakeMode == IntakeMode.HOLD) ip = INTAKE_IDLE_POWER;  // keeps balls from rolling out
         else ip = 0;
@@ -148,7 +159,7 @@ class AutoMechanisms {
         double power = 0;
         if (shooterOn && targetRpm > 0) {
             double scale = NOMINAL_VOLTS / Math.max(battery.getVoltage(), MIN_VOLTS);
-            if (error > BOOST_TPS) { power = 1.0; integral = 0; }
+            if (error > BOOST_TPS || (feeding && targetRpm - rpm > RECOVER_RPM)) { power = 1.0; integral = 0; }
             else if (error < -OVERSPEED_TPS) { power = 0; integral = 0; }
             else {
                 if (!feeding) integral += error * dt;                 // frozen during a volley

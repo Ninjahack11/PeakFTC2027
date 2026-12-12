@@ -6,5 +6,6 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 @Autonomous(name = "Auto RED Bottom Garden", group = "Match", preselectTeleOp = "TeleOp RED")
 public class RedBottomGardenAuto extends GardenAuto {
     @Override protected GardenPaths route() { return new RedBottomGardenPaths(); }
+    @Override protected boolean blue() { return false; }
     @Override protected String label() { return "AUTO RED BOTTOM GARDEN"; }
 }

@@ -12,9 +12,10 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 /**
  * Non-garden auto (the partner position). BlueBottomAuto / RedTopAuto pick the route (ShootParkPaths).
  *
- *  1. SHOOT preloads from the wall          shooter spins up at START, stopper opens, feeds 1 ball at a time
- *  2. Pull off the wall (LEAVE)             shooter OFF, intake HOLD
- *  3. Park at the wall end of the loading zone (PARK), leaving the hive end for the garden robot
+ * NO SHOT: this wall is BEHIND our up-CELL (its opening faces the other wall), and CellShot finds no shot from here.
+ * The only scoring spots are in front of the cell, where a garden-side partner works, so this auto does not shoot:
+ *  1. Pull off the wall (LEAVE)             shooter OFF, intake HOLD keeps the 4 preloads for TeleOp
+ *  2. Park at the wall end of the loading zone (PARK), leaving the hive end for the garden robot
  *
  * Before INIT: turret CENTRED, robot square against its wall, 4 preloads. Don't touch it after INIT.
  */
@@ -23,13 +24,11 @@ public abstract class ShootParkAuto extends LinearOpMode {
     protected abstract ShootParkPaths route();
     protected abstract String label();
 
-    protected double shotRpm = 1800;      // from the wall (start spot)
-    static int PRELOADS = 4;
-    static double START_DELAY_MS = 0;     // wait before shooting (e.g. to let the partner go first)
+    static double START_DELAY_MS = 0;     // wait before moving (e.g. to let the partner go first)
     static final double DRIVE_TIMEOUT_MS = 3500, PARK_TIMEOUT_MS = 5000, AT_POSE_IN = 1.5;
     static double BAIL_TO_PARK_S = 24;
 
-    private enum Step { DELAY, SHOOT, PULL_OFF, PARK, DONE }
+    private enum Step { DELAY, PULL_OFF, PARK, DONE }
 
     private Follower follower;
 
@@ -53,7 +52,7 @@ public abstract class ShootParkAuto extends LinearOpMode {
             telemetry.addLine("Turret CENTRED? Robot against the wall at its start tile? 4 preloads? Don't touch it now.");
             telemetry.addData("Pose", GardenAuto.fmt(follower.pose()));
             telemetry.addData("Start should be", GardenAuto.fmt(paths.start()));
-            telemetry.addData("Shot", "%.0f RPM | gains: %s", shotRpm, mech.gainSource);
+            telemetry.addData("Plan", "LEAVE + PARK (no shot from this wall: it's behind the up-cell). Preloads kept for TeleOp.");
             telemetry.update();
         }
         if (isStopRequested()) return;
@@ -62,8 +61,7 @@ public abstract class ShootParkAuto extends LinearOpMode {
         follower.hold(paths.start());
         ElapsedTime match = new ElapsedTime(), stepTimer = new ElapsedTime(), loop = new ElapsedTime();
         Step step = Step.DELAY;
-        mech.targetRpm = shotRpm;
-        mech.shooterOn = true;                        // spin up during any delay
+        mech.shooterOn = false;
         mech.intakeMode = AutoMechanisms.IntakeMode.HOLD;
 
         while (opModeIsActive()) {
@@ -81,13 +79,6 @@ public abstract class ShootParkAuto extends LinearOpMode {
             switch (step) {
                 case DELAY:
                     if (stepTimer.milliseconds() >= START_DELAY_MS) {
-                        mech.startVolley(PRELOADS);
-                        step = Step.SHOOT; stepTimer.reset();
-                    }
-                    break;
-                case SHOOT:
-                    if (mech.volleyDone()) {
-                        mech.shooterOn = false;
                         follower.follow(pullOff);
                         step = Step.PULL_OFF; stepTimer.reset();
                     }

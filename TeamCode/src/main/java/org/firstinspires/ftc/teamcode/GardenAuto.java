@@ -13,12 +13,12 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
  * Garden-side auto. BlueTopGardenAuto / RedBottomGardenAuto pick the route (GardenPaths).
  *
  *  1. SHOOT preloads from the wall          shooter spins up at START, stopper opens, feeds 1 ball at a time
- *  2. Pull off the wall                     shooter keeps spinning (at shot2Rpm) for the second volley
+ *  2. Pull off the wall                     shooter keeps spinning (at shot 2 RPM) for the second volley
  *  3. Turn toward the garden                intake ON (collect)
  *  4. Drive into the corner                 intake ON, then dwell INTAKE_DWELL_MS so the last balls get in
  *  5. Back away from the wall               intake still ON (balls finishing their way in)
  *  6. Back to the shooting spot             intake HOLD (gentle push keeps balls in, stopper stays closed)
- *  7. Settle, SHOOT the garden pollen
+ *  7. Settle, SHOOT the garden pollen (from the closer, safer spot: wider RPM window)
  *  8. Park in the loading zone              shooter OFF, intake HOLD
  *  Safety: every drive has a timeout, every volley has a time limit, and after BAIL_TO_PARK_S it goes to park.
  *
@@ -28,10 +28,9 @@ public abstract class GardenAuto extends LinearOpMode {
 
     protected abstract GardenPaths route();
     protected abstract String label();
+    protected abstract boolean blue();
 
-    // ---------- Tune these (per alliance in the subclasses if they differ) ----------
-    protected double shot1Rpm = 1800;     // from the wall (start spot)
-    protected double shot2Rpm = 1800;     // from the pulled-off spot, 11 in closer
+    // RPM and turret aim for both shots come from AutoShot (Mahesh's CellShot physics + the Auto Shooter calibration)
     static int PRELOADS = 4, GARDEN_BALLS = 4;
     static double INTAKE_DWELL_MS = 500;  // time in the corner with the intake running
     static double SETTLE_MS = 250;        // let the robot stop wobbling before a volley
@@ -60,6 +59,9 @@ public abstract class GardenAuto extends LinearOpMode {
         Path toShoot = paths.backtotheshootingspot();
         Path park = paths.parkloadingzoneendnearertheHIVE();
 
+        AutoShot planner = new AutoShot(blue(), paths.start(), paths.shootPose());
+        planner.startInBackground();
+
         Thread.sleep(500);                    // let the Pinpoint boot before setting the pose
         follower.setPose(paths.start());
 
@@ -69,7 +71,12 @@ public abstract class GardenAuto extends LinearOpMode {
             telemetry.addLine("Turret CENTRED? Robot against the wall at its start tile? 4 preloads? Don't touch it now.");
             telemetry.addData("Pose", fmt(follower.pose()));
             telemetry.addData("Start should be", fmt(paths.start()));
-            telemetry.addData("Shots", "wall %.0f RPM | second %.0f RPM | gains: %s", shot1Rpm, shot2Rpm, mech.gainSource);
+            telemetry.addData("Shot plan", planner.ready ? planner.status : "solving... (wait for this before START)");
+            if (planner.ready) {
+                telemetry.addData("Shot 1 (wall)", "%.0f in: %s | turret %+.1f deg", planner.plans[0].distIn, planner.plans[0].note, planner.plans[0].turretAimDeg);
+                telemetry.addData("Shot 2", "%.0f in: %s | turret %+.1f deg", planner.plans[1].distIn, planner.plans[1].note, planner.plans[1].turretAimDeg);
+            }
+            telemetry.addData("Shooter gains", mech.gainSource);
             telemetry.update();
         }
         if (isStopRequested()) return;
@@ -77,11 +84,16 @@ public abstract class GardenAuto extends LinearOpMode {
         follower.setPose(paths.start());
         ElapsedTime match = new ElapsedTime(), stepTimer = new ElapsedTime(), loop = new ElapsedTime();
 
+        // Not solved in time: fall back to a plain shot (straight ahead)
+        AutoShot.Plan shot1 = planner.ready ? planner.plans[0] : new AutoShot.Plan();
+        AutoShot.Plan shot2 = planner.ready ? planner.plans[1] : new AutoShot.Plan();
+
         // Step 1 starts right away: spin up for the wall shot
         Step step = Step.SHOOT1;
-        mech.targetRpm = shot1Rpm;
+        mech.targetRpm = shot1.rpm;
+        mech.turretAimDeg = shot1.turretAimDeg;
         mech.intakeMode = AutoMechanisms.IntakeMode.HOLD;
-        mech.startVolley(PRELOADS);
+        mech.startVolley(PRELOADS, shot1.halfWindowRpm);
         follower.hold(paths.start());
 
         while (opModeIsActive()) {
@@ -98,7 +110,8 @@ public abstract class GardenAuto extends LinearOpMode {
             switch (step) {
                 case SHOOT1:
                     if (mech.volleyDone()) {
-                        mech.targetRpm = shot2Rpm;               // keep spinning for volley 2
+                        mech.targetRpm = shot2.rpm;              // keep spinning for volley 2
+                        mech.turretAimDeg = shot2.turretAimDeg;
                         follower.follow(pullOff);
                         step = Step.PULL_OFF; stepTimer.reset();
                     }
@@ -143,7 +156,7 @@ public abstract class GardenAuto extends LinearOpMode {
                     break;
                 case SETTLE:
                     if (stepTimer.milliseconds() >= SETTLE_MS) {
-                        mech.startVolley(GARDEN_BALLS);
+                        mech.startVolley(GARDEN_BALLS, shot2.halfWindowRpm);
                         step = Step.SHOOT2; stepTimer.reset();
                     }
                     break;

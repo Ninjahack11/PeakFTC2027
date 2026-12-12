@@ -17,7 +17,7 @@ public class RedBottomGardenPaths implements GardenPaths {
     public final Pose intakegardenpollendriveintothecorner = poseFactory.of(9.5, 9.5, 180);
     public final Pose backawayfromthewall = poseFactory.of(31.5, 20, 180);
     private final Pose backtotheshootingspotStart = poseFactory.of(31.5, 20, 180);
-    public final Pose backtotheshootingspot = poseFactory.of(58.96, 20, 90);
+    public final Pose backtotheshootingspot = poseFactory.of(58.96, 26.5, 90);   // closer, robust shot (mirror of blue y 115)
     public final Pose parkloadingzoneendnearertheHIVE = poseFactory.of(10, 90.5, 90);
     private final Pose parkControl1 = poseFactory.of(23.5, 31.5, 0);
     private final Pose parkControl2 = poseFactory.of(21.5, 69.5, 0);
