@@ -68,6 +68,7 @@ public abstract class ShootParkAuto extends LinearOpMode {
             double dt = Math.max(loop.seconds(), 1e-3);
             loop.reset();
             follower.update();
+            PoseHandoff.savePedro(paths.start().x() < 72, follower.pose().x(), follower.pose().y(), follower.pose().heading());   // for Match TeleOp
 
             if (match.seconds() > BAIL_TO_PARK_S && step.ordinal() < Step.PARK.ordinal()) {
                 mech.volley = AutoMechanisms.Volley.IDLE;

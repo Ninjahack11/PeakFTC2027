@@ -33,6 +33,9 @@ class AutoMechanisms {
     static final double RECOVER_RPM = 80;           // shooting and this far below target -> full power to recover (Auto Shooter)
     static final double FEED_POWER = 1.0;           // intake power while feeding: full, so the LAST ball reaches the wheel
     static final double READY_HOLD_MS = 100;        // wheel must stay in the window this long before the first ball
+    // Extra wheel power while a ball is pushed. 0: the simulation showed TeleOp's 0.20 overshoots the wheel and drops
+    // accuracy (Red volley 1: 2.0 -> 3.0 of 4 with it off); full-power recovery (RECOVER_RPM) already refills the wheel.
+    static final double AUTO_FIRE_BOOST = 0;
 
     enum IntakeMode { OFF, HOLD, COLLECT }
     enum Volley { IDLE, SPINUP, OPENING, FEEDING }
@@ -164,7 +167,7 @@ class AutoMechanisms {
             else {
                 if (!feeding) integral += error * dt;                 // frozen during a volley
                 if (gI > 0) { double m = I_MAX_POWER / gI; integral = Math.max(-m, Math.min(m, integral)); }
-                double boost = pushing ? FIRE_BOOST_POWER : 0;
+                double boost = pushing ? AUTO_FIRE_BOOST : 0;
                 power = Math.max(0, Math.min(1, (gS + gV * tps + gP * error + gI * integral + boost) * scale));
             }
         } else integral = 0;

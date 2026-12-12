@@ -1,8 +1,5 @@
 package org.firstinspires.ftc.teamcode.pedro;
 
-// Tuning values from the team's Oct 24, 2026 tuning session (shared in the Peak ftc chat).
-// Re-tune with AutoTune (Tuning.java) if the drivetrain or odometry pods change.
-
 import com.pedropathing.algorithm.Foresight;
 import com.pedropathing.algorithm.ForesightConfig;
 import com.pedropathing.controllers.Controller;
@@ -55,8 +52,8 @@ public class Constants {
                                 .goBILDA_4_BAR_POD
                 );
 
-                c.xPodOffset.set(-0.7516892500749724);
-                c.yPodOffset.set(0.9144767250601701);
+                c.xPodOffset.set(6.331834567813423);
+                c.yPodOffset.set(-4.815085103192668);
 
                 c.xPodDirection.set(
                         GoBildaPinpointDriver.EncoderDirection.REVERSED
@@ -75,22 +72,22 @@ public class Constants {
             c -> {
                 Controller primaryTranslationalForward =
                         Controller.proportional(
-                                0.206956650716346
+                                0.15517974579355726
                         );
 
                 Controller secondaryTranslationalForward =
                         Controller.proportional(
-                                0.07646495245613555
+                                0.057334769591545
                         );
 
                 Controller primaryTranslationalLateral =
                         Controller.proportional(
-                                0.2522772742189007
+                                0.22812139300221168
                         );
 
                 Controller secondaryTranslationalLateral =
                         Controller.proportional(
-                                0.09320971185096642
+                                0.08428475919843348
                         );
 
                 c.forwardTranslational.set(
@@ -117,57 +114,57 @@ public class Constants {
 
                 c.coast.set(
                         Controller.proportionalFeedforward(
-                                0.012882927473408688
+                                0.01742968402596524
                         )
                 );
 
                 c.brake.set(
                         Controller.proportionalFeedforward(
-                                0.010950488352397385
+                                0.014815231422070455
                         )
                 );
 
                 c.headingFeedback.set(
                         Controller.proportional(
-                                4.104384059011723
+                                3.179741769888915
                         )
                 );
 
                 c.headingBrakeCoefficients.set(
                         Vector2D.cartesian(
-                                0.04571339174770824,
-                                0.005626335962715225
+                                0.04025800867618222,
+                                0.004856191901190041
                         )
                 );
 
                 c.linearBrakeCoefficients.set(
                         Matrix.diag(
-                                0.07248557031827228,
-                                0.03934003109525977
+                                0.04660956073941587,
+                                0.039966544358946164
                         )
                 );
 
                 c.quadraticBrakeCoefficients.set(
                         Matrix.diag(
-                                0.0011390754640055244,
-                                0.0019276553844325588
+                                0.001199156147103949,
+                                0.0015587316569676104
                         )
                 );
 
                 c.maxAchievableForwardVelocity.set(
-                        82.32997642339862
+                        58.46359637556553
                 );
 
                 c.maxAchievableStrafeVelocity.set(
-                        69.1603560744982
+                        50.919329143345415
                 );
 
                 c.naturalForwardDeceleration.set(
-                        43.21211188228588
+                        38.46509034530502
                 );
 
                 c.naturalStrafeDeceleration.set(
-                        64.48947429959114
+                        55.35061271204431
                 );
             }
     );

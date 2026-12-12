@@ -129,7 +129,7 @@ public abstract class MainTeleOp extends LinearOpMode {
     static final double AIM_TOLERANCE_DEG = 2.0;      // telemetry/rumble "LOCKED" window
 
     // Where the turret pivot is on the robot, and the camera (mm)
-    static final double TURRET_X_MM = 0;              // pivot FORWARD of robot center
+    static final double TURRET_X_MM = 38.1;           // pivot FORWARD of robot center (measured: 1.5 in)
     static final double TURRET_Y_MM = 0;              // pivot LEFT of robot center
     static final boolean CAMERA_ON_TURRET = true;     // true = Limelight turns with the turret
     static final double CAMERA_FWD_OF_PIVOT_MM = 0;   // (on turret) camera distance in front of the pivot
