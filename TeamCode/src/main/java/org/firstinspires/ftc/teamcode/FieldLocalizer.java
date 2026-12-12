@@ -27,10 +27,12 @@ class FieldLocalizer {
     // How far each frame pulls the position toward what the tags say (1 = jump to it). Weighted by how good the frame
     // is: 2+ tags that agree, close in = trust it almost fully (re-calibrates every time it sees them); 1 tag or far = less.
     static final double POS_GAIN_GOOD = 0.75, POS_GAIN = 0.45, FAR_IN = 100, FAR_SCALE = 0.6, GOOD_FIT_IN = 1.5;
-    static final double HEAD_GAIN = 0.08;         // heading pull per good 3+ tag frame (heading comes mostly from the IMU)
+    static final double HEAD_GAIN = 0.08;         // heading pull per frame when it's nearly right (the Pinpoint is better short-term)
+    static final double HEAD_GAIN_BIG = 0.5;      // ...and when it's clearly wrong (robot not where / how the start spot said)
+    static final double HEAD_BIG_DEG = 8, HEAD_MAX_DEG = 120, HEAD_MIN_SPREAD_IN = 4.5, ORDER_FIT_IN = 2;
     static final double HEAD_GAIN_FIRST = 0.3;    // ...while the heading is still unknown
     static final double OUTLIER_IN = 15;          // a fix this far from where we think we are is suspicious...
-    static final int OUTLIER_FRAMES = 6;          // ...unless it happens this many frames in a row
+    static final int OUTLIER_FRAMES = 3;          // ...unless it happens this many frames in a row
     static final double STALE_FIX_MS = 3000;      // no fix this long (odometry may have drifted): believe a jump after 2
     private double lastFixCaptureMs = Double.NEGATIVE_INFINITY;
     static final double MAX_RANGE_IN = 150;
@@ -47,8 +49,8 @@ class FieldLocalizer {
     /** false = the caller sets each HIVE's tilt itself (Match TeleOp: the tags it can see = the up CELL). */
     boolean useHeightVotes = true;
     double camHeightIn = Double.NaN;              // learned (or set it if measured)
-    /** Lens height until it's learned. Only has to be within ~6 in of the real one (13 covers lenses 7-19 in up). */
-    double camHeightGuessIn = 13;
+    /** Lens height until it's learned. Only has to be within ~6 in of the real one (16 covers lenses 10-22 in up). */
+    double camHeightGuessIn = 16;                 // robot photos: lens ~16 in up
     private double camHSum = 0; private int camHN = 0;
     int wSign = 0;                                // tag order across the CELL: 0 = not known yet
     /** The tag order is a property of the FIELD: once a localizer that shares it learns it, the next one starts with it. */
@@ -184,15 +186,33 @@ class FieldLocalizer {
         int usedOrder = order;
         if (fix[3] >= 2) {
             // 2+ tags: the right tag order is the one that fits (this frame decides, whatever was learned or saved);
-            // the votes keep the order for 1-tag frames, and flip a saved order that keeps fitting worse
+            // the votes keep the order for 1-tag frames, and flip a saved order that keeps fitting worse.
+            // Only when one order really fits: with the heading wrong, both fit badly and that says nothing.
             double[] alt = locate(obs, camHead, -order);
-            if (alt != null && Math.abs(alt[2] - fix[2]) > 0.5) {
+            if (alt != null && Math.abs(alt[2] - fix[2]) > 0.5 && Math.min(alt[2], fix[2]) < ORDER_FIT_IN) {
                 int better = alt[2] < fix[2] ? -order : order;
                 orderVotes = Math.max(-ORDER_VOTES - 2, Math.min(ORDER_VOTES + 2, orderVotes + better));
                 if (wSign == 0 && Math.abs(orderVotes) >= ORDER_VOTES) setTagOrder(orderVotes);
                 else if (wSign != 0 && orderVotes * wSign <= -ORDER_VOTES) { setTagOrder(-wSign); note = "tag order corrected"; }
                 if (alt[2] < fix[2]) { fix = alt; usedOrder = -order; }
             }
+        }
+        // ---- 3. heading from the tags' layout (2+ tags far enough apart), BEFORE the position: a wrong heading makes
+        // every position fix wrong. Clearly wrong (robot not where / how the start spot said): pulled in within a few
+        // frames. Nearly right: slowly (the Pinpoint's heading is better from frame to frame).
+        double dh = headingError(obs, camHead, usedOrder);
+        if (wSign == 0 && fix[3] >= 2) {                     // order not known yet: the smaller turn is the real one
+            double d2 = headingError(obs, camHead, -usedOrder);
+            if (!Double.isNaN(d2) && (Double.isNaN(dh) || Math.abs(d2) < Math.abs(dh))) dh = d2;
+        }
+        if (!Double.isNaN(dh) && Math.abs(dh) < Math.toRadians(HEAD_MAX_DEG)) {
+            double g = (Math.abs(dh) > Math.toRadians(HEAD_BIG_DEG) ? HEAD_GAIN_BIG : HEAD_GAIN) * (fix[3] >= 3 ? 1 : 0.5);
+            rotateAbout(o, g * dh);
+            headFrames++;
+            if (Math.abs(dh) > Math.toRadians(HEAD_BIG_DEG)) note = String.format("heading corrected %.0f deg", Math.toDegrees(g * dh));
+            headAtCapture = BiobuzzField.wrap(o[2] + dTh);
+            camHead = headAtCapture + turretRad + camYawRad;
+            fix = locate(obs, camHead, usedOrder);
         }
         lastTags = (int) fix[3];
         lastResidualIn = fix[2];
@@ -202,18 +222,6 @@ class FieldLocalizer {
         double rX = pivX - (pivotFwdIn * Math.cos(headAtCapture) - pivotLeftIn * Math.sin(headAtCapture));
         double rY = pivY - (pivotFwdIn * Math.sin(headAtCapture) + pivotLeftIn * Math.cos(headAtCapture));
 
-        // ---- 3. heading from the line of 3+ tags (slow) ----
-        // (before the order is certain, the better-fitting order this frame is used: the heading must come early,
-        // because "facing away from the drivers" is only a guess)
-        if (fix[3] >= 3 && (wSign != 0 || headFrames <= 30)) {
-            double dh = headingError(obs, camHead, usedOrder);
-            if (!Double.isNaN(dh) && Math.abs(dh) < Math.toRadians(20)) {     // bigger = a bad frame, not the heading
-                double g = headKnown && headFrames > 30 ? HEAD_GAIN : HEAD_GAIN_FIRST;
-                rotateAbout(o, g * dh);
-                headFrames++;
-                if (headFrames > 30) headKnown = true;
-            }
-        }
 
         // ---- 4. pull the correction toward the fix ----
         double[] predicted = field(o[0], o[1], o[2]);
@@ -266,18 +274,50 @@ class FieldLocalizer {
         int seen = 0;
         for (Obs t : obs) if (BiobuzzField.isTag(t.id) && BiobuzzField.clusterOf(t.id) == cluster && Math.hypot(t.fwd, t.left) <= MAX_RANGE_IN) seen++;
         if (seen == 0 || (seen == 1 && wSign == 0)) return null;       // one tag, order unknown: could be 13 in off
+        // Where the camera sees the tags (in the field frame, through our heading estimate) vs where they are: fit a
+        // shift AND a turn (2+ tags), then move the CELL's mouth the same way. So the mouth comes out right relative to
+        // the robot even if our position AND heading are off (robot not where / how the start spot said).
+        // Tag order: the known one; else (2+ tags) the one whose tags agree best on a pure shift (a turn can fit two
+        // tags either way round, a shift can't).
+        boolean redHive = false;
         double[] best = null;
-        for (int order : seen >= 2 ? new int[]{1, -1} : new int[]{wSign}) {     // 2+ tags: the order that makes them agree
-            double sx = 0, sy = 0, sxx = 0;
+        for (int order : wSign != 0 ? new int[]{wSign} : new int[]{1, -1}) {
+            double[] kx = new double[seen], ky = new double[seen], mxs = new double[seen], mys = new double[seen];
+            double ckx = 0, cky = 0, cmx = 0, cmy = 0;
             int n = 0;
             for (Obs t : obs) {
                 if (!BiobuzzField.isTag(t.id) || BiobuzzField.clusterOf(t.id) != cluster || Math.hypot(t.fwd, t.left) > MAX_RANGE_IN) continue;
-                double[] w = BiobuzzField.tagPos(t.id, sigma(BiobuzzField.isRedHive(t.id)), order);
-                double ex = cx + c * t.fwd - s * t.left - w[0], ey = cy + s * t.fwd + c * t.left - w[1];
-                sx += ex; sy += ey; sxx += ex * ex + ey * ey; n++;
+                redHive = BiobuzzField.isRedHive(t.id);
+                double[] w = BiobuzzField.tagPos(t.id, sigma(redHive), order);
+                kx[n] = w[0]; ky[n] = w[1];
+                mxs[n] = cx + c * t.fwd - s * t.left; mys[n] = cy + s * t.fwd + c * t.left;
+                ckx += kx[n]; cky += ky[n]; cmx += mxs[n]; cmy += mys[n]; n++;
             }
-            double mx = sx / n, my = sy / n, spread = Math.sqrt(Math.max(0, sxx / n - mx * mx - my * my));
-            if (best == null || spread < best[3]) best = new double[]{mx, my, n, spread};
+            ckx /= n; cky /= n; cmx /= n; cmy /= n;
+            double cr = 0, dt = 0, spreadK = 0;
+            for (int i = 0; i < n; i++) {
+                double ax = kx[i] - ckx, ay = ky[i] - cky, bx = mxs[i] - cmx, by = mys[i] - cmy;
+                cr += ax * by - ay * bx; dt += ax * bx + ay * by; spreadK += ax * ax + ay * ay;
+            }
+            double phi = n >= 2 && Math.sqrt(spreadK / n) >= 1.5 ? Math.atan2(cr, dt) : 0;   // turn: known -> seen
+            double cp = Math.cos(phi), sp = Math.sin(phi), r2 = 0;
+            for (int i = 0; i < n; i++) {
+                double ax = kx[i] - ckx, ay = ky[i] - cky;
+                double ex = cmx + cp * ax - sp * ay - mxs[i], ey = cmy + sp * ax + cp * ay - mys[i];
+                r2 += ex * ex + ey * ey;
+            }
+            double res = Math.sqrt(r2 / n), shiftSpread = 0;
+            for (int i = 0; i < n; i++) {
+                double ex = (mxs[i] - kx[i]) - (cmx - ckx), ey = (mys[i] - ky[i]) - (cmy - cky);
+                shiftSpread += ex * ex + ey * ey;
+            }
+            shiftSpread = Math.sqrt(shiftSpread / n);
+            if (best == null || shiftSpread < best[4]) {
+                double[] m = BiobuzzField.mouth(redHive, sigma(redHive));
+                double ax = m[0] - ckx, ay = m[1] - cky;
+                double sx = cmx + cp * ax - sp * ay, sy = cmy + sp * ax + cp * ay;     // the mouth, where the camera sees it
+                best = new double[]{sx - m[0], sy - m[1], n, res, shiftSpread};
+            }
         }
         return best[3] > 3 ? null : new double[]{best[0], best[1], best[2]};   // the tags disagree: don't trust it
     }
@@ -313,8 +353,11 @@ class FieldLocalizer {
             W[n] = new double[]{w[0], w[1]};
             ax += P[n][0]; ay += P[n][1]; bx += W[n][0]; by += W[n][1]; n++;
         }
-        if (n < 3) return Double.NaN;
+        if (n < 2) return Double.NaN;
         ax /= n; ay /= n; bx /= n; by /= n;
+        double spread2 = 0;
+        for (int i = 0; i < n; i++) spread2 += (W[i][0] - bx) * (W[i][0] - bx) + (W[i][1] - by) * (W[i][1] - by);
+        if (Math.sqrt(spread2 / n) < HEAD_MIN_SPREAD_IN) return Double.NaN;   // tags too close together: no direction
         double cross = 0, dot = 0;
         for (int i = 0; i < n; i++) {
             double p0 = P[i][0] - ax, p1 = P[i][1] - ay, w0 = W[i][0] - bx, w1 = W[i][1] - by;

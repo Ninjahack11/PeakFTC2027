@@ -29,7 +29,7 @@ class CellShot {
 
     // ---- the shooter (calibration changes launchDeg and rpmPerSpeed) ----
     double launchDeg = ShotModel.LAUNCH_ANGLE_DEG;
-    double exitHeightIn = 12;
+    double exitHeightIn = 15;                        // robot photos: the ball leaves ~15-16 in up (12 made every RPM 4-7% high)
     double spin = ShotModel.SPIN_RATIO;              // backspin ratio from the measured wheel + roller speeds (0.125)
     double rpmPerSpeed = new ShotModel().rpmPerSpeed; // wheel RPM per m/s of ball speed: a GUESS until shots are saved
     boolean nectar = false;
@@ -59,7 +59,7 @@ class CellShot {
 
     /** Driver feedback: every RPM came out a little high on the field -> all shots 3% lower. Saved makes are stored
      *  divided by this (see makeRpmToSave), so a make saved from now on is reproduced exactly. */
-    static final double RPM_SCALE = 0.97;
+    static final double RPM_SCALE = 1.0;            // was 0.97: the real cause was the exit height (now 15 in)
     static double makeRpmToSave(double rpmThatWentIn) { return rpmThatWentIn / RPM_SCALE; }
 
     double rpm(Window w) { return w.vMid() * rpmPerSpeed * RPM_SCALE; }

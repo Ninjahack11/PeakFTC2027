@@ -16,7 +16,7 @@ class ShotModel {
     // ---------- Launch angle (measured on the robot) + exit height ----------
     static final double LAUNCH_ANGLE_DEG = 55;      // the shooter's real launch angle
     double baseAngleDeg = LAUNCH_ANGLE_DEG, exitHeightIn = 13;
-    static final double EXIT_FWD_OF_PIVOT_IN = 0;    // ball exit point, in front of the turret pivot
+    static final double EXIT_FWD_OF_PIVOT_IN = 3;    // ball exit point, in front of the turret pivot (~3 in: robot photos)
 
     // ---------- Wheel + counter-rollers (MEASURED) ----------
     // Big wheel 4 in across, below the ball. Three 2 in counter-rollers on top, side by side on one axle line, so they

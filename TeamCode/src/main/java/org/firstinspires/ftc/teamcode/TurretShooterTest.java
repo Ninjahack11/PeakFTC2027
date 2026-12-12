@@ -66,7 +66,7 @@ public class TurretShooterTest extends LinearOpMode {
     // Feed only when the wheel is this close to target: 60% of the hit window at this spot, kept between these limits.
     static final double FEED_OK_RPM = 40, FEED_MIN_RPM = 15;
     static final double SPEED_FILTER = 0.3;        // smoothing of the measured RPM for the feed gate (hub reads in ~43 RPM steps)
-    static final double EXIT_HEIGHT_IN = 12;       // ball leaves the shooter about 1 ft off the floor (12 in vs 13 in = +6 to +43 RPM)
+    static final double EXIT_HEIGHT_IN = 15;       // ball leaves the shooter about 1 ft off the floor (12 in vs 13 in = +6 to +43 RPM)
     static final double MAX_MOVE_IN_S = 4;         // only feed when the robot drives slower than this: the ball flies 0.5-1 s, so
                                                    // 6 in/s of drift already misses at 144 in (sideways room ~ +-5.2 in)
     static final double MAX_SPIN_DEG_S = 30;       // ...and turns slower than this (the turret can follow about 120 deg/s at most)
