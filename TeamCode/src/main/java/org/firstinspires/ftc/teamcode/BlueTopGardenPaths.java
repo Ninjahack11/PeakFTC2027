@@ -57,4 +57,8 @@ public class BlueTopGardenPaths implements GardenPaths {
     public Path parkloadingzoneendnearertheHIVE() {
         return Paths.curve(backtotheshootingspot, parkloadingzoneendnearertheHIVEControl1, parkloadingzoneendnearertheHIVEControl2, parkloadingzoneendnearertheHIVE).constant(parkloadingzoneendnearertheHIVE);
     }
+
+    public Path parkFrom(Pose from) {
+        return Paths.curve(from, parkloadingzoneendnearertheHIVEControl1, parkloadingzoneendnearertheHIVEControl2, parkloadingzoneendnearertheHIVE).constant(parkloadingzoneendnearertheHIVE);
+    }
 }

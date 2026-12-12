@@ -59,10 +59,44 @@ class CellShot {
 
     /** Driver feedback: every RPM came out a little high on the field -> all shots 3% lower. Saved makes are stored
      *  divided by this (see makeRpmToSave), so a make saved from now on is reproduced exactly. */
-    static final double RPM_SCALE = 1.0;            // was 0.97: the real cause was the exit height (now 15 in)
-    static double makeRpmToSave(double rpmThatWentIn) { return rpmThatWentIn / RPM_SCALE; }
+    // ONE number for ALL shots (TeleOp + autos): every target RPM is multiplied by it. 1.0 = the model as is (the Dec 13
+    // "big overshoot" was an unplugged wheel encoder, not the math). Saved on the robot as "rpmscale" in
+    // peak_shooter.txt (operator L1 + D-pad up/down).
+    static double RPM_SCALE = 1.0;
+    /** Every calculated RPM is this much lower than the physics (team, Dec 12: -50, then 75 more -> -125). */
+    static final double RPM_OFFSET = -125;
+    static double makeRpmToSave(double rpmThatWentIn) { return (rpmThatWentIn - RPM_OFFSET) / RPM_SCALE; }
 
-    double rpm(Window w) { return w.vMid() * rpmPerSpeed * RPM_SCALE; }
+    /**
+     * RPM FORMULA (Dec 12): a smooth fit to 351 simulated spots (39-100 in, side 0-50 deg, this model), physics only:
+     *     physics rpm = 898 + 8.98 d + 9837 / (d - 26.5) - 0.74 (side/10)^2     d = inches to the mouth, side in deg
+     * then RPM_OFFSET (-125) is added -> what the wheel is told:  773 + 8.98 d + 9837 / (d - 26.5) - 0.74 (side/10)^2
+     * It's within ~5 RPM of the simulator, and inside the simulator's "goes in" range at every spot checked, with
+     * none of the solver's jumps (the solver's most-room pick jumped ~100 RPM at 75-98 in, 20-30 deg to the side).
+     * Told to the wheel: 40 in ~1861, 50 in ~1641, 60 in ~1605 (slowest), 70 in ~1628, 80 in ~1675, 90 in ~1736.
+     * Saved makes still count: if they changed the RPM scale, the formula scales with them. Under 39 in (or if the
+     * makes moved the launch angle) the simulator itself is used, as before.
+     * Used at EVERY side angle (team, Dec 12: same formula for everything). Note: past 20 deg the solver's aim was
+     * picked for its own speed; with the formula's speed some far angled spots (75-99 in, 20-35 deg) simulate at
+     * 33-74% hits instead of ~100%. Under 39 in the formula is not valid (it blows up), so the simulator is used there.
+     */
+    static double rpmFormula(double dIn, double sideDeg) {
+        double q = sideDeg / 10;
+        return 897.9063 + 8.9817 * dIn + 9836.7489 / (dIn - 26.5) - 0.7429 * q * q;
+    }
+    static final double FORMULA_MIN_IN = 39;
+    private static final double PHYSICS_RPM_PER_SPEED = new ShotModel().rpmPerSpeed;
+
+    /** The formula RPM for any spot 39+ in out, shot or no shot (same scaling as rpm()). NaN under 39 in. */
+    double formulaRpmAt(double dIn, double sideDeg) {
+        if (dIn < FORMULA_MIN_IN) return Double.NaN;
+        return rpmFormula(dIn, sideDeg) * (rpmPerSpeed / PHYSICS_RPM_PER_SPEED) * RPM_SCALE + RPM_OFFSET;
+    }
+
+    double rpm(Window w) {
+        if (w.d >= FORMULA_MIN_IN && launchDeg == ShotModel.LAUNCH_ANGLE_DEG) return formulaRpmAt(w.d, w.side);
+        return w.vMid() * rpmPerSpeed * RPM_SCALE + RPM_OFFSET;
+    }
     double halfWindowRpm(Window w) { return (w.vHi - w.vLo) / 2 * rpmPerSpeed * RPM_SCALE; }
 
     /** Robot shooter exit dIn inches (level) from the mouth centre, sideDeg to the side of straight-in. null = no clean shot. */

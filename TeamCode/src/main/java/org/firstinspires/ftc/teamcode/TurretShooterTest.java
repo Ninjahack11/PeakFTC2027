@@ -98,7 +98,7 @@ public class TurretShooterTest extends LinearOpMode {
     private String saveNote = "", angleNote = "finding it...";
     private double cameraPitchDeg = CAMERA_PITCH_DEG == 0 ? 43 : CAMERA_PITCH_DEG;   // Limelight tilt, measured from the tags
 
-    private final boolean[] held = new boolean[16];
+    private final boolean[] held = new boolean[16]; 
 
     private boolean pressed(boolean now, int i) {
         boolean p = now && !held[i];
@@ -116,8 +116,8 @@ public class TurretShooterTest extends LinearOpMode {
         try {
             for (String line : ReadWriteFile.readFile(file).split("\n")) {
                 String[] p = line.trim().split(" ");
-                if (p[0].equals("make2")) makes.add(new double[]{Double.parseDouble(p[1]), Double.parseDouble(p[2]), Double.parseDouble(p[3])});
-                if (p[0].equals("shot") || p[0].equals("make")) makes.add(new double[]{Double.parseDouble(p[1]), 0, Double.parseDouble(p[2])});   // older saves: straight in
+                // only "make3" (measured geometry, Dec 12); older make2 / make / shot lines are ignored
+                if (p[0].equals("make3")) makes.add(new double[]{Double.parseDouble(p[1]), Double.parseDouble(p[2]), Double.parseDouble(p[3])});
                 if (p[0].equals("angle")) { cameraPitchDeg = Double.parseDouble(p[1]); angleNote = "saved"; }   // camera tilt, not the launch angle
                 // "gate" lines from older versions are ignored: the stopper positions are GATE_OPEN_POS / GATE_BLOCK_POS
                 if (p[0].equals("pid")) {
@@ -242,7 +242,15 @@ public class TurretShooterTest extends LinearOpMode {
         StringBuilder s = new StringBuilder();
         if (wheel.tuned) s.append("pid ").append(wheel.kS).append(' ').append(wheel.kV).append(' ').append(wheel.kP).append(' ').append(wheel.kI).append('\n');
         if (angleNote.equals("found") || angleNote.equals("saved") || !makes.isEmpty()) s.append("angle ").append(cameraPitchDeg).append(' ').append(shot.exitHeightIn).append('\n');
-        for (double[] x : makes) s.append("make2 ").append(x[0]).append(' ').append(x[1]).append(' ').append(x[2]).append('\n');   // every RPM that went in
+        for (double[] x : makes) s.append("make3 ").append(x[0]).append(' ').append(x[1]).append(' ').append(x[2]).append('\n');   // every RPM that went in
+        // keep every other saved line (aim trim, tag order, Match TeleOp's settings)
+        try {
+            if (file.exists()) for (String l : ReadWriteFile.readFile(file).split("\n")) {
+                String k = l.trim().split(" ")[0];
+                if (l.trim().isEmpty() || k.equals("pid") || k.equals("angle") || k.startsWith("make") || k.equals("shot")) continue;
+                s.append(l.trim()).append('\n');
+            }
+        } catch (Exception ignored) { }
         try {
             ReadWriteFile.writeFileOrThrow(file, s.toString());
         } catch (Exception e) {

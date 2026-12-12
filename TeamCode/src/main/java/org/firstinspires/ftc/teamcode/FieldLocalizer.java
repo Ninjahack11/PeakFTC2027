@@ -57,6 +57,8 @@ class FieldLocalizer {
     static int sharedWSign = 0;
     /** Only a localizer that gets the real turret angle may share its tag order (the auto's tip watcher passes 0). */
     boolean shareOrder = false;
+    /** false: the tags correct x/y only; the heading stays the Pinpoint's (driving/field-centric never flipped by a bad tag read). */
+    boolean tagHeading = true;
     private int orderVotes = 0, outliers = 0, tipRed = 0, tipBlue = 0, headFrames = 0;
     int fixes = 0, rejected = 0, lastTags = 0;
     double lastResidualIn = 0, lastJumpIn = 0;
@@ -119,6 +121,12 @@ class FieldLocalizer {
     double[] pose() { return field(ox, oy, oh); }
 
     int sigma(boolean redHive) { return redHive ? sigmaRed : sigmaBlue; }
+
+    /** {field x, y, heading, raw odometry heading} at time t (to turn a camera frame into a turret angle). */
+    double[] poseAt(double t) {
+        double[] o = odomAt(t), f = field(o[0], o[1], o[2]);
+        return new double[]{f[0], f[1], f[2], o[2]};
+    }
 
     /** Odometry pose at time t (linear between samples). */
     private double[] odomAt(double t) {
@@ -205,7 +213,7 @@ class FieldLocalizer {
             double d2 = headingError(obs, camHead, -usedOrder);
             if (!Double.isNaN(d2) && (Double.isNaN(dh) || Math.abs(d2) < Math.abs(dh))) dh = d2;
         }
-        if (!Double.isNaN(dh) && Math.abs(dh) < Math.toRadians(HEAD_MAX_DEG)) {
+        if (tagHeading && !Double.isNaN(dh) && Math.abs(dh) < Math.toRadians(HEAD_MAX_DEG)) {
             double g = (Math.abs(dh) > Math.toRadians(HEAD_BIG_DEG) ? HEAD_GAIN_BIG : HEAD_GAIN) * (fix[3] >= 3 ? 1 : 0.5);
             rotateAbout(o, g * dh);
             headFrames++;

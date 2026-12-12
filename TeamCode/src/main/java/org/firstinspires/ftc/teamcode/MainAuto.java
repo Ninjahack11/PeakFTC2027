@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode;
 
 import static com.pedropathing.api.Paths.line;
+import static com.pedropathing.api.Paths.path;
 
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
@@ -35,14 +36,21 @@ public abstract class MainAuto extends LinearOpMode {
 
     // =================== !!! MEASURE THESE (BLUE side) ===================
     static double SHOOT_X_IN = 0, SHOOT_Y_IN = 0, SHOOT_HEADING_DEG = 0;   // 0,0,0 = shoot from the start spot
-    static double PARK_X_IN = 24, PARK_Y_IN = 0, PARK_HEADING_DEG = 0;     // where to end the auto
+    // From the team's Auto Pseudo-code sketch (blue robot starts on the top wall in column D, facing the HIVE):
+    // shoot from the start, go past the flower on the blue side, down the blue wall, park in the BLUE LOADING ZONE.
+    // Read off a drawing, so +-6 in: CHECK each spot on the field with Pedro's Localization Test.
+    static double[][] VIA_IN = {
+            {32, 39},   // beside the blue-side FLOWER
+            {54, 43},   // next to the blue ALLIANCE AREA
+    };
+    static double PARK_X_IN = 92, PARK_Y_IN = 47, PARK_HEADING_DEG = 0;   // inside the BLUE LOADING ZONE (PARK = 5 pts)
     static boolean DO_PARK = true;
     static double START_DELAY_MS = 0;       // wait before moving (stay out of a partner's way)
     static double TURRET_AIM_DEG = 0;       // turret angle while shooting (+ = left). 0 = straight ahead
     static double SHOOT_RPM = 1800;
 
     // =================== Timeouts (auto is 30 s) ===================
-    static final double DRIVE_TIMEOUT_MS = 4000;
+    static final double DRIVE_TIMEOUT_MS = 7000;   // the park route is ~100 in long
     static final double AT_POSE_IN = 1.5;           // "close enough" to a spot
     static final double SETTLE_AT_SHOOT_MS = 250;   // let the robot stop wobbling before firing
 
@@ -51,18 +59,19 @@ public abstract class MainAuto extends LinearOpMode {
     static final boolean REVERSE_OUTTAKE = true, REVERSE_INTAKE = true, REVERSE_TURRET = false;
     static final boolean TURRET_POSITIVE_IS_LEFT = true;
 
-    static final double GATE_BLOCK_POS = 0.63, GATE_OPEN_POS = 0.5;
+    static final double GATE_BLOCK_POS = 0.16, GATE_OPEN_POS = 0.0;   // stopper closed / open
     static final double INTAKE_IDLE_POWER = 0.15;   // gently holds the balls in
     static final double FEED_INTAKE_POWER = 0.8;
     static final double FIRE_SPINUP_TPS = 60, FIRE_SPINUP_TIMEOUT_MS = 1500;
-    static final double GATE_OPEN_LEAD_MS = 80, FEED_TIME_MS = 1400;
+    static final double GATE_OPEN_LEAD_MS = 80, FEED_TIME_MS = 3000;   // longer: feeding pauses while the wheel recovers
     static final double FIRE_BOOST_POWER = 0.20;
 
     static final double TICKS_PER_REV = 28.0, GEAR_RATIO = 1.0;
-    static final double kV = 2.007992 / 2800.0, kP = 0.0025, kI = 0.0004;
+    static double kS = 0, kV = 2.007992 / 2800.0, kP = 0.0025, kI = 0.0004;   // replaced by Shooter Tune's gains if saved
     static final double I_MAX_POWER = 0.15, BOOST_TPS = 50, OVERSPEED_TPS = 50;
     static final double NOMINAL_VOLTS = 11.5, MIN_VOLTS = 9.0;
     static final double SHOT_DIP_TPS = 60;
+    static final double FEED_OK_RPM = 40;           // only push a ball when the wheel is this close to target
 
     static final double TURRET_TICKS_PER_DEG = 537.7 * (120.0 / 24.0) / 360.0;
     static final double TURRET_KP = 0.02, TURRET_MAX_POWER = 0.6, TURRET_DEADBAND_DEG = 1.0, TURRET_LIMIT_DEG = 87;
@@ -112,6 +121,11 @@ public abstract class MainAuto extends LinearOpMode {
         turret.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
         battery = hardwareMap.voltageSensor.iterator().next();
+        double[] g = FlywheelControl.loadSavedGains();
+        if (g != null) {
+            double k = 12.0 / NOMINAL_VOLTS;
+            kS = g[0] * k; kV = g[1] * k; kP = g[2] * k; kI = g[3] * k;
+        }
 
         Pose start = Pose.zero();
         Pose shoot = new Pose(SHOOT_X_IN, side * SHOOT_Y_IN, Math.toRadians(side * SHOOT_HEADING_DEG));
@@ -194,7 +208,7 @@ public abstract class MainAuto extends LinearOpMode {
                     if (stepTimer.milliseconds() > FEED_TIME_MS) {
                         shooterOn = false;
                         if (DO_PARK) {
-                            follower.follow(line(shoot, park).linear(shoot, park));
+                            follower.follow(parkPath(shoot, park, side));
                             step = Step.DRIVE_TO_PARK;
                         } else {
                             step = Step.DONE;
@@ -219,7 +233,8 @@ public abstract class MainAuto extends LinearOpMode {
             gate.setPosition(gateOpen ? GATE_OPEN_POS : GATE_BLOCK_POS);
 
             // ----- Intake: push balls through while feeding, otherwise hold them gently -----
-            intake.setPower(feeding ? FEED_INTAKE_POWER : INTAKE_IDLE_POWER);
+            boolean pushing = feeding && Math.abs(error) <= FEED_OK_RPM * GEAR_RATIO * TICKS_PER_REV / 60.0;
+            intake.setPower(pushing ? FEED_INTAKE_POWER : feeding ? 0 : INTAKE_IDLE_POWER);
 
             // ----- Outtake PIDF (same as MainTeleOp) -----
             double power = 0;
@@ -235,8 +250,8 @@ public abstract class MainAuto extends LinearOpMode {
                     if (!feeding) integral += error * dt;   // frozen during the burst
                     double maxI = I_MAX_POWER / kI;
                     integral = Math.max(-maxI, Math.min(maxI, integral));
-                    double boost = feeding ? FIRE_BOOST_POWER : 0;
-                    power = Math.max(0, Math.min(1, (kV * targetTps + kP * error + kI * integral + boost) * scale));
+                    double boost = pushing ? FIRE_BOOST_POWER : 0;
+                    power = Math.max(0, Math.min(1, (kS + kV * targetTps + kP * error + kI * integral + boost) * scale));
                 }
             } else integral = 0;
             outtake.setPower(power);
@@ -266,6 +281,19 @@ public abstract class MainAuto extends LinearOpMode {
         outtake.setPower(0);
         intake.setPower(0);
         turret.setPower(0);
+    }
+
+    /** Shooting spot -> each VIA point -> park, straight lines, facing the same way until the last leg. */
+    private static com.pedropathing.paths.Path parkPath(Pose shoot, Pose park, double side) {
+        com.pedropathing.paths.Path[] legs = new com.pedropathing.paths.Path[VIA_IN.length + 1];
+        Pose from = shoot;
+        for (int i = 0; i < VIA_IN.length; i++) {
+            Pose to = new Pose(VIA_IN[i][0], side * VIA_IN[i][1], shoot.heading());
+            legs[i] = line(from, to).constant(shoot.heading());
+            from = to;
+        }
+        legs[VIA_IN.length] = line(from, park).linear(from, park);
+        return path(legs);
     }
 
     /** True once the path is finished or the robot is already on the spot. */
