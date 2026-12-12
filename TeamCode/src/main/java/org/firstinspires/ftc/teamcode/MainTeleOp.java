@@ -35,7 +35,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit
  *   D-pad down ........ switch field-centric <-> robot-centric
  *   A ................. OUTTAKE (shooter) ON          B ...... OUTTAKE OFF (also cancels a burst)
  *   X ................. INTAKE ON (full power)        Y ...... INTAKE OFF (small hold power stays on)
- *   RIGHT BUMPER ...... FIRE ALL 4 (auto sequence)    LEFT BUMPER ... cancel the burst
+ *   RIGHT TRIGGER ..... (hold) SHOOT: opens the stopper and feeds; let go to stop
  *
  * OPERATOR (gamepad 2) -- NO JOYSTICKS
  *   D-pad up / down ... shooter RPM +50 / -50     D-pad right / left ... RPM +10 / -10
@@ -170,8 +170,8 @@ public abstract class MainTeleOp extends LinearOpMode {
     // ---------- Gate servo ----------
     static final String GATE_NAME = "gate";
     static final double GATE_STEP = 0.05;
-    static double GATE_BLOCK_POS = 0.63;
-    static double GATE_OPEN_POS = 0.5;
+    static double GATE_BLOCK_POS = 0.16;    // stopper CLOSED
+    static double GATE_OPEN_POS = 0.0;      // stopper OPEN
 
     // ---------- Fire-all sequence ----------
     static final int BALLS_PER_BURST = 4;
@@ -182,6 +182,7 @@ public abstract class MainTeleOp extends LinearOpMode {
     static final double FEED_INTAKE_POWER = 0.8;      // feed push (lower = more consistent, slower)
     static final double FIRE_BOOST_POWER = 0.20;      // extra wheel power while balls go through (replaces lost energy)
     static final double FIRE_END_AFTER_LAST_MS = 150; // stop early this long after the 4th ball is detected
+    static final double FEED_OK_RPM = 40;             // only push a ball when the wheel is this close (55 deg: hit window ~+-40-60 RPM)
 
     // ---------- Outtake speed ----------
     static final double TICKS_PER_REV = 28.0;
@@ -192,6 +193,7 @@ public abstract class MainTeleOp extends LinearOpMode {
     // ---------- Outtake PIDF (ballpark; tune live) ----------
     // kV was measured: power needed per tick/s.  1800 RPM = 840 tick/s -> F = 0.60 power, leaving 0.40 to recover.
     // kP: put that 0.40 to work by ~150 tick/s (~320 RPM) of drop -> 0.40/150 = 0.0027 -> 0.0025.
+    static double kS_PWR = 0;                         // set by Shooter Tune (friction), 0 = hand-tuned gains
     static double kV = 2.007992 / 2800.0;
     static double kP = 0.0025;
     static double kI = 0.0004;                        // frozen during a burst so it can't wind up
@@ -254,7 +256,7 @@ public abstract class MainTeleOp extends LinearOpMode {
 
     private void showControls() {
         telemetry.addLine("DRIVER: sticks drive (field-centric) | BACK reset fwd | dpad-down FC on/off");
-        telemetry.addLine("A shooter ON | B OFF | X intake ON | Y OFF | RB FIRE ALL 4 | LB cancel");
+        telemetry.addLine("A shooter ON | B OFF | X intake ON | Y OFF | hold RT SHOOT");
         telemetry.addLine("OPERATOR: dpad RPM | BACK pick gain | bumpers gain | RT gate | Y/A gate pos");
         telemetry.addLine("X/B turret manual | START auto-aim on/off");
     }
@@ -353,6 +355,15 @@ public abstract class MainTeleOp extends LinearOpMode {
         }
 
         VoltageSensor battery = hardwareMap.voltageSensor.iterator().next();
+
+        // ----- Shooter gains: use the ones Shooter Tune measured, if it has been run -----
+        String pidNote = "hand-tuned (run Shooter Tune)";
+        double[] g = FlywheelControl.loadSavedGains();
+        if (g != null) {
+            double k = 12.0 / NOMINAL_VOLTS;    // Shooter Tune gains are power at 12 V; this file scales from NOMINAL_VOLTS
+            kS_PWR = g[0] * k; kV = g[1] * k; kP = g[2] * k; kI = g[3] * k;
+            pidNote = "from Shooter Tune";
+        }
 
         // ----- State -----
         ElapsedTime settleTimer = new ElapsedTime(), recoveryTimer = new ElapsedTime(), loopTimer = new ElapsedTime();
@@ -479,8 +490,9 @@ public abstract class MainTeleOp extends LinearOpMode {
                 else GATE_OPEN_POS = Math.max(0.0, Math.round((GATE_OPEN_POS - GATE_STEP) * 100) / 100.0);
             }
 
-            // =================== FIRE-ALL SEQUENCE ===================
-            if (edge(driver.right_bumper, D_RB) && fireState == FIRE_IDLE) {
+            // =================== SHOOT: HOLD DRIVER RIGHT TRIGGER ===================
+            boolean rtHeld = driver.right_trigger > 0.2;
+            if (rtHeld && fireState == FIRE_IDLE) {
                 if (!outtakeOn) peakRpm = 0;
                 outtakeOn = true;
                 shotsAtFire = shots;
@@ -488,22 +500,17 @@ public abstract class MainTeleOp extends LinearOpMode {
                 // Already near speed? Fire immediately. Only a cold wheel waits (max FIRE_SPINUP_TIMEOUT_MS).
                 fireState = (error > FIRE_SPINUP_TPS) ? FIRE_SPINUP : FIRE_OPEN;
             }
-            if (edge(driver.left_bumper, D_LB)) fireState = FIRE_IDLE;
+            if (!rtHeld && fireState != FIRE_IDLE) {   // let go = stop feeding and close the stopper
+                fireState = FIRE_IDLE;
+                gateClosed = true;
+            }
             if (fireState == FIRE_SPINUP && (error <= FIRE_SPINUP_TPS || fireTimer.milliseconds() > FIRE_SPINUP_TIMEOUT_MS)) {
                 fireState = FIRE_OPEN;
                 fireTimer.reset();
             }
             if (fireState == FIRE_OPEN && fireTimer.milliseconds() > GATE_OPEN_LEAD_MS) {
-                fireState = FIRE_FEED;
+                fireState = FIRE_FEED;   // keeps feeding for as long as RT is held
                 fireTimer.reset();
-            }
-            if (fireState == FIRE_FEED) {
-                boolean allOut = shots - shotsAtFire >= BALLS_PER_BURST
-                        && lastBallTimer.milliseconds() > FIRE_END_AFTER_LAST_MS;
-                if (fireTimer.milliseconds() > FEED_TIME_MS || allOut) {
-                    fireState = FIRE_IDLE;
-                    gateClosed = true;
-                }
             }
             boolean firing = fireState == FIRE_OPEN || fireState == FIRE_FEED;
             gate.setPosition(firing ? GATE_OPEN_POS : (gateClosed ? GATE_BLOCK_POS : GATE_OPEN_POS));
@@ -661,13 +668,16 @@ public abstract class MainTeleOp extends LinearOpMode {
             double holdRpm = Math.max(BACKWARD_RPM_MIN, Math.min(BACKWARD_RPM_MAX, backSpeed * BACKWARD_RPM_PER_MM_S));
 
             boolean feeding = fireState == FIRE_FEED;
+            // Only push the next ball when the wheel has recovered to within FEED_OK_RPM, so every ball leaves at the right speed
+            boolean pushing = feeding && Math.abs(error) <= FEED_OK_RPM * GEAR_RATIO * TICKS_PER_REV / 60.0;
             boolean wantVelocity = !feeding && !intakeOn && backwardHold;
             if (wantVelocity != intakeVelocityMode) {
                 intake.setMode(wantVelocity ? DcMotor.RunMode.RUN_USING_ENCODER : DcMotor.RunMode.RUN_WITHOUT_ENCODER);
                 intakeVelocityMode = wantVelocity;
             }
             String intakeStatus;
-            if (feeding)            { intake.setPower(FEED_INTAKE_POWER); intakeStatus = "FEEDING"; }
+            if (pushing)            { intake.setPower(FEED_INTAKE_POWER); intakeStatus = "FEEDING"; }
+            else if (feeding)       { intake.setPower(0); intakeStatus = "WAITING for wheel speed"; }
             else if (intakeOn)      { intake.setPower(INTAKE_POWER); intakeStatus = "ON (full)"; }
             else if (wantVelocity)  { intake.setVelocity(holdRpm * INTAKE_TICKS_PER_REV / 60.0); intakeStatus = "BACKING HOLD " + (int) holdRpm + " RPM"; }
             else                    { intake.setPower(INTAKE_IDLE_POWER); intakeStatus = "idle hold " + INTAKE_IDLE_POWER; }
@@ -685,7 +695,7 @@ public abstract class MainTeleOp extends LinearOpMode {
                     power = 0;
                     integral = 0;
                 } else {
-                    ff = kV * targetTps;
+                    ff = kS_PWR + kV * targetTps;
                     pTerm = kP * error;
                     if (kI > 0) {
                         if (!feeding) integral += error * dt;          // frozen during a burst
@@ -694,7 +704,7 @@ public abstract class MainTeleOp extends LinearOpMode {
                         iTerm = kI * integral;
                     } else integral = 0;
                     dTerm = -kD * accelEma;
-                    boost = feeding ? FIRE_BOOST_POWER : 0;           // balls take energy: pay it in advance
+                    boost = pushing ? FIRE_BOOST_POWER : 0;           // balls take energy: pay it in advance
                     power = Math.max(0, Math.min(1, (ff + pTerm + iTerm + dTerm + boost) * scale));
                 }
             } else integral = 0;
@@ -747,7 +757,8 @@ public abstract class MainTeleOp extends LinearOpMode {
                     odoOk ? "READY" : pinpoint.getDeviceStatus().toString(), px, py, Math.toDegrees(heading)));
             telemetry.addData("last shot low RPM / recovery ms", String.format("%.0f / %.0f", lastDipRpm, lastRecoveryMs));
             telemetry.addData("power F/P/I/D/boost", String.format("%.2f %.3f %.3f %.3f %.2f", ff, pTerm, iTerm, dTerm, boost));
-            telemetry.addData("volts", String.format("%.2f", battery.getVoltage()));
+            telemetry.addData("volts", String.format("%.2f", battery.getVoltage()) + " | PIDF " + pidNote
+                    + String.format(" | LOOP %.0f ms%s", dt * 1000, dt > 0.025 ? " (SLOW: shooter less exact)" : ""));
             for (int i = 0; i < GAIN_NAMES.length; i++) {
                 telemetry.addData((i == selected ? "> " : "  ") + GAIN_NAMES[i], String.format("%.6f", getGain(i)));
             }

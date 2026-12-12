@@ -19,7 +19,9 @@ import org.firstinspires.ftc.robotcore.external.navigation.Position;
  * Once the tags are learned, every clean sighting also corrects the odometry position (offX, offY).
  */
 class TagTurretTracker {
-    static final int FIRST_TAG = 34, LAST_TAG = 37;   // the only tags we aim at
+    static final int FIRST_TAG = 34, LAST_TAG = 37;   // default target: RED audience cell
+    /** First tag of the 4-tag cell to aim at (30, 34, 38 or 42). Change it, then call forgetTags(). */
+    int firstTag = FIRST_TAG;
     static final double MAX_POWER = 0.35;             // raise toward TURRET_MAX_POWER once it works well
     static final double KS = 0.05;                    // a little extra to overcome friction
     static final double OUTLIER_MM = 300;             // a sighting this far from the stored spot is ignored...
@@ -135,8 +137,8 @@ class TagTurretTracker {
                 int nB = 0, nFix = 0;
                 for (LLResultTypes.FiducialResult f : r.getFiducialResults()) {
                     int id = f.getFiducialId();
-                    if (id < FIRST_TAG || id > LAST_TAG) continue;
-                    Tag t = tags[id - FIRST_TAG];
+                    if (id < firstTag || id > firstTag + 3) continue;
+                    Tag t = tags[id - firstTag];
                     t.seenMs = nowMs();
                     t.camBear = -f.getTargetXDegrees();
                     t.camDist = 0;
@@ -202,7 +204,7 @@ class TagTurretTracker {
         for (int i = 0; i < tags.length; i++) {
             Tag t = tags[i];
             if (t.frames > 0) { gx += t.x; gy += t.y; learned++; }
-            if (nowMs() - t.seenMs < SEEN_MS) { camBear += t.camBear; camDist += t.camDist; visible++; seen.append(FIRST_TAG + i).append(' '); }
+            if (nowMs() - t.seenMs < SEEN_MS) { camBear += t.camBear; camDist += t.camDist; visible++; seen.append(firstTag + i).append(' '); }
         }
         if (visible > 0) { camBear /= visible; camDist /= visible; }
         shotDistIn = 0;
@@ -247,7 +249,7 @@ class TagTurretTracker {
             }
             source = "CAMERA ONLY" + (odoOk ? "" : " (no odometry)");
         } else {
-            source = "no target yet: point the camera at tags 34-37";
+            source = "no target yet: point the camera at tags " + firstTag + "-" + (firstTag + 3);
         }
 
         seenTags = seen.length() > 0 ? seen.toString() : "none";

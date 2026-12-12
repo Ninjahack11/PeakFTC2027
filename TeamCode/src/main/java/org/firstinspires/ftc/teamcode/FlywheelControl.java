@@ -1,5 +1,10 @@
 package org.firstinspires.ftc.teamcode;
 
+import com.qualcomm.robotcore.util.ReadWriteFile;
+
+import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
+
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -43,6 +48,38 @@ class FlywheelControl {
     }
 
     void reset() { integral = 0; lastTarget = -1; }
+
+    // ---------- Saved gains (peak_shooter.txt, shared with Auto Shooter) ----------
+    static File gainsFile() { return AppUtil.getInstance().getSettingsFile("peak_shooter.txt"); }
+
+    /** {kS, kV, kP, kI} as motor power at 12 V, or null if Shooter Tune has never been run. */
+    static double[] loadSavedGains() {
+        try {
+            File f = gainsFile();
+            if (!f.exists()) return null;
+            for (String line : ReadWriteFile.readFile(f).split("\n")) {
+                String[] p = line.trim().split(" ");
+                if (p[0].equals("pid") && p.length >= 5)
+                    return new double[]{Double.parseDouble(p[1]), Double.parseDouble(p[2]), Double.parseDouble(p[3]), Double.parseDouble(p[4])};
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    /** Replaces the "pid" line in the saved file and keeps every other line (shots, camera angle). */
+    static boolean saveGains(FlywheelControl w) {
+        try {
+            File f = gainsFile();
+            StringBuilder out = new StringBuilder();
+            out.append("pid ").append(w.kS).append(' ').append(w.kV).append(' ').append(w.kP).append(' ').append(w.kI).append('\n');
+            if (f.exists()) for (String line : ReadWriteFile.readFile(f).split("\n"))
+                if (!line.trim().isEmpty() && !line.trim().startsWith("pid ")) out.append(line.trim()).append('\n');
+            ReadWriteFile.writeFileOrThrow(f, out.toString());
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
 
     // ---------- Auto-tune ----------
     private final List<double[]> data = new ArrayList<>();   // {t, integral of V, ticks, w}

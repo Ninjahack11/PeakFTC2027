@@ -13,14 +13,16 @@ import java.util.List;
  * to shots that really went in. With 3+ shots spread over 12+ inches it also fine-tunes the launch angle.
  */
 class ShotModel {
-    // ---------- Launch angle + height: found automatically from the tags (AutoAngle.java) ----------
-    double baseAngleDeg = 43, exitHeightIn = 13;
+    // ---------- Launch angle (measured on the robot) + exit height ----------
+    static final double LAUNCH_ANGLE_DEG = 55;      // the shooter's real launch angle
+    double baseAngleDeg = LAUNCH_ANGLE_DEG, exitHeightIn = 13;
     static final double EXIT_FWD_OF_PIVOT_IN = 0;    // ball exit point, in front of the turret pivot
 
     // ---------- Wheel + counter-rollers ----------
-    // The rollers turn 2x as fast but are 1/3 the size, so their edge moves 2/3 as fast as the wheel's edge.
-    // A ball squeezed between two moving surfaces leaves at the AVERAGE of them: (1 + 2/3) / 2 = 0.83 of the wheel's edge speed.
-    static final double ROLLER_EDGE = 2.0 * (1.0 / 3.0);
+    // Measured with TickReader: 28 motor ticks per big-wheel turn, 18 per counter-roller turn -> roller spins 28/18 = 1.56x.
+    // Roller assumed 1/3 the big wheel's size, so its edge moves 1.56/3 = 0.52 as fast. (Saved shots correct any error here.)
+    // A ball squeezed between two moving surfaces leaves at the AVERAGE of them.
+    static final double ROLLER_EDGE = (28.0 / 18.0) * (1.0 / 3.0);
     static final double NO_SLIP = 0.9;               // the holes + a hard plastic ball slip a little
     static final double GRIP = (1 + ROLLER_EDGE) / 2 * NO_SLIP;
     static final double WHEEL_DIAMETER_MM = 96;      // ASSUMED. The first saved shot corrects it, so it never needs measuring
@@ -124,7 +126,7 @@ class ShotModel {
             if (shots.size() >= 3 && far - near >= 12) {
                 // Balance "fits the shots" (good to ~25 RPM) against "agrees with the camera" (good to ~3 deg)
                 double bestCost = 1e18;
-                for (double a = Math.max(20, baseAngleDeg - 12); a <= Math.min(80, baseAngleDeg + 12); a += 0.5) {
+                for (double a = baseAngleDeg - 3; a <= baseAngleDeg + 3; a += 0.5) {   // angle is measured: only fine-tune
                     double[] f = fit(a);
                     if (f == null) continue;
                     double cost = f[1] / (25 * 25) + Math.pow((a - baseAngleDeg) / 3, 2);
