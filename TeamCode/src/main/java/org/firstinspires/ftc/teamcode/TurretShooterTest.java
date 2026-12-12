@@ -20,14 +20,19 @@ import com.qualcomm.robotcore.util.ReadWriteFile;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
+import org.firstinspires.ftc.robotcore.external.navigation.Position;
 import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 
 /*
- * ============== AUTO SHOOTER: turret aims with Limelight + odometry, RPM set from distance ==============
+ * ============== AUTO SHOOTER: turret aims with Limelight + odometry, RPM set from the LIMELIGHT distance ==============
  * Config names: outtake, intake, gate, turret, limelight, pinpoint. Turret CENTERED before INIT.
+ * RPM = ShotModel (55 deg launch) at the Limelight's own distance to the 4 tags of the chosen cell. Odometry only aims.
  *
  * INIT ............. D-pad left/right picks the HIVE cell to aim at (pick the one that is UP)
  *
@@ -37,12 +42,19 @@ import java.io.File;
  *   START ........... turret auto-aim ON / OFF
  *   B ............... STOP EVERYTHING (shooter, intake, stopper, turret)
  *
- *   Calibration only: D-pad up/down = RPM +25 / -25,  RIGHT BUMPER = "that went in" (saves this RPM for this distance)
+ *   Calibration only: D-pad up/down = RPM +25 / -25,  Y = back to the model's RPM (trim 0)
+ *     RIGHT BUMPER = "that went in" at this RPM. Press it on EVERY RPM that goes in at a distance: the model uses the
+ *     MIDDLE of them (simulation: middle-of-window calibration hits ~87%, first-one-that-goes-in only ~30%).
+ *     LEFT BUMPER = undo the last RIGHT BUMPER.
  * =====================================================================================================
  */
 @TeleOp(name = "Auto Shooter", group = "Test")
 public class TurretShooterTest extends LinearOpMode {
-    static final double FEED_OK_RPM = 40;          // only feeds a ball when the wheel is this close: at 55 deg the hit window is about +-40-60 RPM
+    // Feed only when the wheel is this close to target. The ShotModel hit window is about +-70 RPM at 60 in but only
+    // +-32 RPM at 168 in, so the gate is 60% of the window at the current distance, kept between these limits.
+    static final double FEED_OK_RPM = 40, FEED_MIN_RPM = 20;
+    static final double SPEED_FILTER = 0.3;        // smoothing of the measured RPM for the feed gate (hub reads in ~43 RPM steps)
+    static final double CLOSE_IN = 54;             // under this the RPM changes 20+ RPM per inch: shots get unreliable
 
     static final double GATE_FIRST_MS = 600;       // the stopper gets this long to open before any ball is pushed
     static final double JAM_MS = 500;              // intake pushing but not turning for this long = jammed, so stop
@@ -76,7 +88,7 @@ public class TurretShooterTest extends LinearOpMode {
         try {
             for (String line : ReadWriteFile.readFile(file).split("\n")) {
                 String[] p = line.trim().split(" ");
-                if (p[0].equals("shot")) model.shots.add(new double[]{Double.parseDouble(p[1]), Double.parseDouble(p[2])});
+                if (p[0].equals("shot") || p[0].equals("make")) makes.add(new double[]{Double.parseDouble(p[1]), Double.parseDouble(p[2])});
                 if (p[0].equals("angle")) { cameraPitchDeg = Double.parseDouble(p[1]); angleNote = "saved"; }   // camera tilt, not the launch angle
                 // "gate" lines from older versions are ignored: the stopper positions are GATE_OPEN_POS / GATE_BLOCK_POS
                 if (p[0].equals("pid")) {
@@ -90,14 +102,87 @@ public class TurretShooterTest extends LinearOpMode {
         } catch (Exception e) {
             saveNote = "couldn't read the saved shots";
         }
+        rebuildShots();
+    }
+
+    // ---------- Calibration: every RPM that went in, grouped by distance ----------
+    static final double GROUP_IN = 4;               // makes this close together count as the same distance
+    private final List<double[]> makes = new ArrayList<>();   // {inches, rpm} for every RIGHT BUMPER
+
+    /** One model point per distance group: the MIDDLE of the RPMs that went in there. Slow: call only on a button. */
+    private void rebuildShots() {
+        model.shots.clear();
+        boolean[] used = new boolean[makes.size()];
+        for (int i = 0; i < makes.size(); i++) {
+            if (used[i]) continue;
+            double sumD = 0, lo = 1e9, hi = -1e9;
+            int n = 0;
+            for (int j = i; j < makes.size(); j++) {
+                if (used[j] || Math.abs(makes.get(j)[0] - makes.get(i)[0]) > GROUP_IN) continue;
+                used[j] = true;
+                sumD += makes.get(j)[0];
+                lo = Math.min(lo, makes.get(j)[1]);
+                hi = Math.max(hi, makes.get(j)[1]);
+                n++;
+            }
+            model.shots.add(new double[]{sumD / n, (lo + hi) / 2});
+        }
         model.refit();
+    }
+
+    /** {count, lowest, highest} RPM that went in within GROUP_IN of this distance. */
+    private double[] makesNear(double d) {
+        double lo = 1e9, hi = -1e9;
+        int n = 0;
+        for (double[] m : makes) if (Math.abs(m[0] - d) <= GROUP_IN) { lo = Math.min(lo, m[1]); hi = Math.max(hi, m[1]); n++; }
+        return new double[]{n, lo, hi};
+    }
+
+    // ---------- Limelight distance to the chosen cell's 4 tags ----------
+    private double llLastTs = -1, llDistIn = 0, llDistMs = -1e9;
+    private int llTags = 0, llSamples = 0;
+    static final double LL_FRESH_MS = 200;          // a Limelight distance counts as "seeing it now" for this long
+
+    /**
+     * Turret pivot to the middle of the opening, straight from the Limelight's 3D pose of tags first..first+3.
+     * Each camera frame is used once. The tags are averaged as POINTS (not distances), so it measures to their middle.
+     */
+    private void readLimelightDistance(Limelight3A ll, double pitchDeg, int first) {
+        if (ll == null) return;
+        LLResult r = ll.getLatestResult();
+        if (r == null || r.getTimestamp() == llLastTs) return;
+        llLastTs = r.getTimestamp();
+        if (!r.isValid() || r.getStaleness() > VISION_MAX_STALE_MS) return;
+        double pitch = Math.toRadians(pitchDeg), sumFwd = 0, sumLeft = 0;
+        int n = 0;
+        for (LLResultTypes.FiducialResult f : r.getFiducialResults()) {
+            int id = f.getFiducialId();
+            if (id < first || id > first + 3) continue;
+            Pose3D cp = f.getTargetPoseCameraSpace();
+            if (cp == null) continue;
+            Position p = cp.getPosition().toUnit(DistanceUnit.MM);   // camera space: x right, y down, z forward
+            if (p.z <= 0) continue;                                  // no 3D pose (Full 3D off)
+            double fwd = p.z * Math.cos(pitch) + p.y * Math.sin(pitch); // level distance: undo the camera's tilt
+            double flat = Math.hypot(p.x, fwd);
+            if (flat < VISION_MIN_DIST_MM || flat > VISION_MAX_DIST_MM) continue;
+            sumFwd += fwd;
+            sumLeft -= p.x;
+            n++;
+        }
+        if (n == 0) return;
+        llTags = n;
+        llDistIn = Math.hypot(sumFwd / n, sumLeft / n) / 25.4
+                + (CAMERA_ON_TURRET ? CAMERA_FWD_OF_PIVOT_MM / 25.4 : 0)
+                - ShotModel.outOf(ShotModel.AIM_UP_IN) - ShotModel.EXIT_FWD_OF_PIVOT_IN;
+        llDistMs = System.nanoTime() / 1e6;
+        llSamples++;
     }
 
     private void save() {
         StringBuilder s = new StringBuilder();
         if (wheel.tuned) s.append("pid ").append(wheel.kS).append(' ').append(wheel.kV).append(' ').append(wheel.kP).append(' ').append(wheel.kI).append('\n');
         if (angleNote.equals("found") || angleNote.equals("saved") || !model.shots.isEmpty()) s.append("angle ").append(cameraPitchDeg).append(' ').append(model.exitHeightIn).append('\n');
-        for (double[] x : model.shots) s.append("shot ").append(x[0]).append(' ').append(x[1]).append('\n');
+        for (double[] x : makes) s.append("make ").append(x[0]).append(' ').append(x[1]).append('\n');   // every RPM that went in
         try {
             ReadWriteFile.writeFileOrThrow(file, s.toString());
         } catch (Exception e) {
@@ -214,7 +299,8 @@ public class TurretShooterTest extends LinearOpMode {
         boolean wheelOn = false, intakeOn = false, autoAim = true, wasReady = false;
         boolean jammed = false, intakeEncoderWorks = false;
         ElapsedTime gateOpenFor = new ElapsedTime(), jamTimer = new ElapsedTime();
-        double distSmooth = 0, targetRpm = 0, trim = 0;
+        double distSmooth = 0, targetRpm = 0, trim = 0, rpmFilt = 0;
+        int usedSample = 0;
         ElapsedTime loopTimer = new ElapsedTime(), steady = new ElapsedTime();
 
         while (opModeIsActive()) {
@@ -250,6 +336,7 @@ public class TurretShooterTest extends LinearOpMode {
             if (pressed(gamepad1.dpad_up, 3)) step += TRIM_STEP;
             if (pressed(gamepad1.dpad_down, 4)) step -= TRIM_STEP;
             trim += step;
+            if (pressed(gamepad1.y, 13) && trim != 0) { step = -trim; trim = 0; }   // back to the model's RPM
 
             double turretDeg = turretDir * turret.getCurrentPosition() / TURRET_TICKS_PER_DEG;
             tracker.update(limelight, pose.ok, pose.x, pose.y, pose.heading, pose.turnRateDeg, turretDeg, autoAim);
@@ -275,11 +362,17 @@ public class TurretShooterTest extends LinearOpMode {
                 }
             }
 
-            // ---------- Distance -> RPM (held steady while shooting) ----------
-            double d = tracker.shotDistIn;
-            if (d > 0) distSmooth = distSmooth == 0 || Math.abs(d - distSmooth) > 12 ? d : distSmooth + 0.15 * (d - distSmooth);
+            // ---------- Limelight distance -> RPM (held steady while shooting) ----------
+            readLimelightDistance(limelight, cameraPitchDeg, tracker.firstTag);
+            boolean llFresh = System.nanoTime() / 1e6 - llDistMs < LL_FRESH_MS;
+            double d = llFresh ? llDistIn : 0;                      // 0 = the Limelight doesn't see the cell's tags right now
+            if (llSamples != usedSample) {                          // smooth once per NEW camera frame
+                usedSample = llSamples;
+                distSmooth = distSmooth == 0 || Math.abs(llDistIn - distSmooth) > 12 ? llDistIn : distSmooth + 0.15 * (llDistIn - distSmooth);
+            }
+            // distSmooth keeps the LAST Limelight distance when the tags drop out, so the RPM doesn't jump to the default
             double modelRpm = distSmooth > 0 ? model.rpm(distSmooth) : Double.NaN;
-            boolean reachable = d > 0 && !Double.isNaN(modelRpm) && modelRpm <= ShotModel.MAX_RPM;
+            boolean reachable = distSmooth > 0 && !Double.isNaN(modelRpm) && modelRpm <= ShotModel.MAX_RPM;
             if (!shooting || step != 0) {
                 double base = reachable ? modelRpm : outtakeRpm;   // no distance -> the TeleOp default RPM
                 double want = Math.max(0, Math.min(ShotModel.MAX_RPM, base + trim));
@@ -290,6 +383,10 @@ public class TurretShooterTest extends LinearOpMode {
             double velocity = outtake.getVelocity();
             double rpm = velocity * 60 / (TICKS_PER_REV * GEAR_RATIO);
             double errRpm = targetRpm - rpm;
+            rpmFilt = wheelOn ? rpmFilt + SPEED_FILTER * (rpm - rpmFilt) : rpm;
+            // Feed gate: 60% of the hit window at this distance (narrower far away), between FEED_MIN_RPM and FEED_OK_RPM
+            double halfWindow = reachable ? Math.abs(model.highest(distSmooth) - model.lowest(distSmooth)) / 2 : Double.NaN;
+            double feedOk = Double.isNaN(halfWindow) ? FEED_OK_RPM : Math.max(FEED_MIN_RPM, Math.min(FEED_OK_RPM, 0.6 * halfWindow));
             double power = 0;
             if (wheelOn) power = wheel.power(targetRpm * GEAR_RATIO * TICKS_PER_REV / 60, velocity, dt, volts, shooting, 0);
             else wheel.reset();
@@ -308,7 +405,7 @@ public class TurretShooterTest extends LinearOpMode {
             double push;
             if (stopAll) push = 0;
             else if (relieving) push = -RELIEF_POWER;
-            else if (shooting) push = gateOpenFor.milliseconds() > GATE_FIRST_MS && wheelOn && Math.abs(errRpm) < FEED_OK_RPM ? FEED_INTAKE_POWER : 0;
+            else if (shooting) push = gateOpenFor.milliseconds() > GATE_FIRST_MS && wheelOn && Math.abs(targetRpm - rpmFilt) < feedOk ? FEED_INTAKE_POWER : 0;
             else push = intakeOn ? INTAKE_POWER : 0;
             // Jam protection: pushing but not turning. (Only works if the intake's encoder cable is plugged in.)
             double intakeSpeed = Math.abs(intake.getVelocity());
@@ -321,29 +418,53 @@ public class TurretShooterTest extends LinearOpMode {
             // ---------- Calibration: save a shot that went in ----------
             if (pressed(gamepad1.right_bumper, 7)) {
                 if (d > 0 && wheelOn && targetRpm > 500) {
-                    model.shots.add(new double[]{distSmooth, targetRpm});
-                    saveNote = String.format("%.0f in = %.0f RPM", distSmooth, targetRpm);
-                    model.refit();
-                    trim = 0;
+                    turret.setPower(0);                              // refit() pauses the loop: don't leave the turret driving blind
+                    makes.add(new double[]{distSmooth, targetRpm});
+                    rebuildShots();
+                    // keep the wheel at the SAME RPM so you can keep stepping through the window with the D-pad
+                    double newModel = model.rpm(distSmooth);
+                    if (!Double.isNaN(newModel)) trim = targetRpm - newModel;
+                    double[] g = makesNear(distSmooth);
+                    saveNote = g[0] > 1
+                            ? String.format("%.0f in: went in from %.0f to %.0f RPM -> model uses %.0f", distSmooth, g[1], g[2], (g[1] + g[2]) / 2)
+                            : String.format("%.0f in: went in at %.0f. Now try higher AND lower (D-pad) and press RB on every one that goes in", distSmooth, targetRpm);
                     save();
-                } else saveNote = "not saved: need the shooter ON and the tags found";
+                } else saveNote = "not saved: need the shooter ON and the Limelight seeing the tags right now";
+            }
+            if (pressed(gamepad1.left_bumper, 12) && !makes.isEmpty()) {
+                turret.setPower(0);
+                double[] gone = makes.remove(makes.size() - 1);
+                rebuildShots();
+                save();
+                saveNote = String.format("removed %.0f in = %.0f RPM", gone[0], gone[1]);
             }
 
             // ---------- Telemetry ----------
             telemetry.addData("SHOOTER", (wheelOn ? (atSpeed ? "ON, at speed" : "ON, spinning up") : "OFF (press A)")
                     + String.format(" | LOOP %.0f ms%s", dt * 1000, dt > 0.025 ? " (SLOW)" : ""));
-            telemetry.addData("RPM", String.format("%.0f / target %.0f (%s%s)", rpm, targetRpm,
-                    reachable ? "from distance" : d > 0 ? "too far for the model: default" : "no distance yet: default",
-                    trim != 0 ? String.format(", trim %+.0f", trim) : ""));
-            telemetry.addData("DISTANCE", d > 0 ? String.format("%.1f in%s", distSmooth, tracker.offAxisDeg > 45 ? " (too far sideways)" : "") : "-");
+            telemetry.addData("RPM", String.format("%.0f / target %.0f (%s%s) | feeds within +-%.0f", rpm, targetRpm,
+                    reachable ? "from Limelight distance" : distSmooth > 0 ? "out of the model's range: default" : "no distance yet: default",
+                    trim != 0 ? String.format(", trim %+.0f (Y = 0)", trim) : "", feedOk));
+            telemetry.addData("DISTANCE", distSmooth <= 0 ? "- (Limelight hasn't seen " + tracker.firstTag + "-" + (tracker.firstTag + 3) + ")"
+                    : String.format("LIMELIGHT %.1f in %s%s%s", distSmooth,
+                        llFresh ? "(" + llTags + " tag" + (llTags == 1 ? ")" : "s)")
+                                : String.format("(HELD, tags lost %.1f s ago)", (System.nanoTime() / 1e6 - llDistMs) / 1000),
+                        distSmooth < CLOSE_IN ? " | TOO CLOSE: back up past " + (int) CLOSE_IN + " in" : "",
+                        tracker.offAxisDeg > 45 ? " | too far sideways" : ""));
+            if (reachable) {
+                double[] g = makesNear(distSmooth);
+                telemetry.addData("HIT WINDOW", String.format("%.0f to %.0f RPM%s", Math.min(model.lowest(distSmooth), model.highest(distSmooth)),
+                        Math.max(model.lowest(distSmooth), model.highest(distSmooth)),
+                        g[0] > 0 ? String.format(" | went in here: %.0f-%.0f (%d)", g[1], g[2], (int) g[0]) : ""));
+            }
             telemetry.addData("TURRET", String.format("%.1f deg | %s%s", turretDeg, !autoAim ? "auto-aim OFF (START)" : tracker.status, tracker.locked ? " | LOCKED" : ""));
             telemetry.addData("INTAKE / STOPPER", (shooting ? (push > 0 ? "FEEDING" : "waiting for speed") : intakeOn ? "ON" : "OFF")
                     + " / " + (shooting ? "OPEN" : "CLOSED")
                     + (jammed ? " | JAMMED: press X to retry" : shooting && !wheelOn ? " | press A first" : ""));
             telemetry.addData("LIMELIGHT", limelightStatus(limelight, llError, tracker.firstTag));
             telemetry.addData("SHOT", String.format("launch %.1f deg | camera tilt %.1f deg (%s)", model.angleDeg, cameraPitchDeg, angleNote));
-            telemetry.addData("CALIBRATION", model.shots.isEmpty() ? "none yet: RPM is a guess (D-pad + RB to teach it)"
-                    : String.format("%d shots, worst miss %.0f RPM%s", model.shots.size(), model.worstMissRpm,
+            telemetry.addData("CALIBRATION", model.shots.isEmpty() ? "none yet: RPM is a guess (D-pad + RB on every RPM that goes in)"
+                    : String.format("%d makes at %d distances (want 3+ spread out), worst miss %.0f RPM%s", makes.size(), model.shots.size(), model.worstMissRpm,
                     model.outsideTested(distSmooth) ? " | NOT TESTED AT THIS DISTANCE" : ""));
             if (!saveNote.isEmpty()) telemetry.addData("Saved", saveNote);
             telemetry.addData("POSITION", String.format("%s | camera fix %.1f, %.1f in", pose.source, tracker.offX / 25.4, tracker.offY / 25.4));
