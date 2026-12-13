@@ -82,7 +82,9 @@ All code is in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode/`.
 | Turret aim | cell mouth centre (odometry + every tag the Limelight sees), leaning toward the cell's NEAR side by `2°·sin(180°·side/60°)` from 44 in out (0 head-on, 2° at 30°) | `AIM_NEAR_DEG`, `nearAimDeg` |
 | Shoot on the move | aim + RPM for the mouth minus shooter velocity × flight time (0.0092·d − 0.02 s); 2 in/s dead band | `SOTM`, `flightTimeS` |
 | Feed checks | ±25 RPM, turret within 2°, ≤15 in/s and ≤60°/s (L1 override skips them) | `SHOOT_RPM_TOL`, `FEED_AIM_DEG`, `SOTM_MAX_IN_S`, `FEED_MAX_TURN_DEG_S` |
-| Shot counter | wheel dips 40 ticks/s (86 RPM) below target = a ball | `SHOT_DIP_TPS_TS` |
+| Saved trims | the first run of this code resets a saved `aimtrim` / `rpmscale` once (they were set for the old aim / RPM) and saves `shotmodel 2` | `SHOT_MODEL_VERSION` |
+| Driver screen | `LAST BALLS`: wheel speed vs target and turret aim error for the last 3 balls | `MatchTeleOp` |
+| Shot counter | wheel ≥ 35 ticks/s (75 RPM) below target AND it fell ≥ 23 ticks/s in ~100 ms, ≥ 200 ms after the last ball = a ball (digital twin: 1295/1296 counted, 0 extra) | `SHOT_DIP_TPS_TS`, `SHOT_FALL_TPS`, `SHOT_REFRACTORY_MS` |
 | Side spot | 45 in, 30°, away from the other HIVE, robot square to the field | `SIDE_SPOT_IN`, `SIDE_SPOT_DEG` |
 | Whole-shot scale | 1.00 (only used by the old physics path) | `CellShot.RPM_SCALE` (saved as `rpmscale`) |
 | Stopper servo | **closed 0.16, open 0.0** | `MainTeleOp.GATE_BLOCK_POS / GATE_OPEN_POS` (saved as `gate c o` by Stopper Test) |

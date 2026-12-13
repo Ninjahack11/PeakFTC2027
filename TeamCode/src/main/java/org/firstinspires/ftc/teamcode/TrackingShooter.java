@@ -77,6 +77,8 @@ class TrackingShooter {
      * Most room: 40-52 in, 92-94% in even counting the model uncertainty (98-99% for each model on its own).
      */
     static final boolean TEST_MODEL = true;   // true = this formula; false = the older physics formula path
+    /** Bumped when the aim / RPM model changes so much that a saved aim trim / RPM scale must be reset (loadCalibration). */
+    static final int SHOT_MODEL_VERSION = 2;
     static final double FIT_A = 1090, FIT_B = 9.11, FIT_C = 5117, FIT_D0 = 25, FIT_SIDE = 7.8, FIT_MIN_IN = 32, NO_DISTANCE_RPM = 1790;
     static double testModelRpm(double dIn, double sideDeg) {
         if (Double.isNaN(dIn)) return NO_DISTANCE_RPM;
@@ -93,11 +95,14 @@ class TrackingShooter {
     static final double SOTM_DEADBAND_IN_S = 2, SOTM_MAX_IN_S = 15, VEL_FILTER = 0.35, FEED_MAX_TURN_DEG_S = 60;
     /** Ball flight time (s) to the mouth, from the calibrated physics (0.27 s at 34 in ... 0.61 s at 70 in, +-0.02). */
     static double flightTimeS(double dIn) { return Math.max(0.2, 0.0092 * dIn - 0.02); }
-    /** A ball leaving = the wheel this far below target (ticks/s; 40 = 86 RPM). Was MainTeleOp's 60 (129 RPM): the RPM
+    /** A ball leaving = the wheel this far below target (ticks/s; 35 = 75 RPM). Was MainTeleOp's 60 (129 RPM): the RPM
      *  Test showed 2nd balls dipping only ~85-130 RPM, so some balls weren't counted (auto pushes ran on, volleys ran long).
-     *  Digital twin (the real code on simulated hardware, ~280 balls each): 45 missed 7, 40 missed 3, 35 counted 6 that
-     *  weren't there (target changes while driving). 0 false counts at 40 holding R2 with no balls. */
-    static final double SHOT_DIP_TPS_TS = 40;
+     *  Alone, 35 also counted things that weren't balls (the target jumping while driving, the reading bouncing one step
+     *  at the end of a dip): the fall + gap checks below remove those. */
+    static final double SHOT_DIP_TPS_TS = 35;
+    /** ...and the wheel itself fell this much in the last ~100 ms (more than one 20 tps hub reading step), and not within
+     *  SHOT_REFRACTORY_MS of the last ball. Digital twin, 432 balls: 35/23/200 counted every ball, nothing extra. */
+    static final double SHOT_FALL_TPS = 23, SHOT_REFRACTORY_MS = 200;
     /** Closer than this (in) the sim lands < 85% of balls from any angle: TeleOp says so (R2 still shoots, team rule). */
     static final double TOO_CLOSE_IN = 37;
     /** LEFT SIDE: the turret aims too sharp from the left of a HIVE -> add this fraction of the turret angle to the LEFT.
@@ -349,6 +354,7 @@ class TrackingShooter {
         wheel.kI = FlywheelControl.SHOOT_KI;
         File file = AppUtil.getInstance().getSettingsFile("peak_shooter.txt");
         final List<double[]> makes = new ArrayList<>();
+        boolean modelMarker = false;
         if (file.exists()) {
             try {
                 for (String line : ReadWriteFile.readFile(file).split("\n")) {
@@ -360,6 +366,7 @@ class TrackingShooter {
                     if (p[0].equals("gate") && p.length >= 3) { GATE_BLOCK_POS = Double.parseDouble(p[1]); GATE_OPEN_POS = Double.parseDouble(p[2]); }
                     if (p[0].equals("aimtrim") && p.length >= 2) aimTrim = Double.parseDouble(p[1]);
                     if (p[0].equals("rpmscale") && p.length >= 2) CellShot.RPM_SCALE = Double.parseDouble(p[1]);
+                    if (p[0].equals("shotmodel") && p.length >= 2 && Double.parseDouble(p[1]) >= SHOT_MODEL_VERSION) modelMarker = true;
                     if (p[0].equals("tagorder") && p.length >= 2) {      // which way the tags are numbered across a CELL
                         savedTagOrder = (int) Double.parseDouble(p[1]);
                         if (loc.wSign == 0) loc.setTagOrder(savedTagOrder);
@@ -374,6 +381,17 @@ class TrackingShooter {
                 fitNote = "couldn't read the saved calibration";
             }
         }
+        // NEW SHOT MODEL (Dec 13): an aim trim / RPM scale saved for the OLD aim (far-edge + left +10%) and the old RPM would
+        // now push every shot off. Reset them ONCE (first run of this code), then mark the file so it never happens again.
+        String migrateNote = "";
+        if (!modelMarker) {
+            if (aimTrim != 0 || CellShot.RPM_SCALE != 1.0)
+                migrateNote = String.format("new shot model: old aim trim %+.1f / RPM scale x%.2f reset | ", aimTrim, CellShot.RPM_SCALE);
+            aimTrim = 0; CellShot.RPM_SCALE = 1.0;
+            saveLine("aimtrim 0.0", "aimtrim");
+            saveLine("rpmscale 1.0", "rpmscale");
+            saveLine("shotmodel " + SHOT_MODEL_VERSION, "shotmodel");
+        }
         // same grouping as the Auto Shooter: the middle of every RPM that went in, per spot
         final List<double[]> spots = new ArrayList<>();
         boolean[] used = new boolean[makes.size()];
@@ -387,14 +405,16 @@ class TrackingShooter {
             }
             spots.add(new double[]{sd / n, ss / n, (lo + hi) / 2});
         }
+        final String mig = migrateNote;
         if (!spots.isEmpty()) {
             fitBusy = true;
             solver.submit(() -> {                       // never leave fitBusy stuck: it blocks every shot solve
-                try { fitNote = shot.fit(spots); }
+                try { fitNote = mig + (TEST_MODEL ? "RPM: Dec 13 formula (old makes only tune the backup physics: " : "") + shot.fit(spots) + (TEST_MODEL ? ")" : ""); }
                 catch (Exception e) { fitNote = "calibration fit failed (" + e.getMessage() + "): RPM from physics"; }
                 finally { fitBusy = false; }
             });
-        } else fitNote = "RPM from physics (no make3 saved yet): when a ball goes in, operator CROSS calibrates";
+        } else fitNote = TEST_MODEL ? "RPM: Dec 13 formula (x" + CellShot.RPM_SCALE + ", op L1 + D-pad up/down)" : "RPM from physics (no make3 saved yet): when a ball goes in, operator CROSS calibrates";
+        fitNote = migrateNote + fitNote;
         return makes.size();
     }
 
@@ -561,7 +581,10 @@ class TrackingShooter {
         // SHOOT ON THE MOVE: aim (and pick the RPM) for where the mouth will be relative to a ball that keeps our velocity
         sotmX = mX; sotmY = mY; sotmGeo = geo;
         if (SOTM && geo != null && !podFault && shooterSpeed > SOTM_DEADBAND_IN_S) {
-            double f = (shooterSpeed - SOTM_DEADBAND_IN_S) / shooterSpeed, ux = velX * f, uy = velY * f, d = geo[0];
+            // compensate at most for SOTM_MAX_IN_S + 5 in/s: faster than that nothing is fed anyway, so don't swing the
+            // turret far off while just driving past (autos drive 30+ in/s to the spot)
+            double sEff = Math.min(shooterSpeed, SOTM_MAX_IN_S + 5), f = (sEff - SOTM_DEADBAND_IN_S) / shooterSpeed;
+            double ux = velX * f, uy = velY * f, d = geo[0];
             for (int i = 0; i < 3; i++) {
                 double t = flightTimeS(d), vx = mX - ux * t, vy = mY - uy * t;
                 double toV = Math.hypot(vx - exX, vy - exY), e2 = toV > 1 ? ShotModel.EXIT_FWD_OF_PIVOT_IN / toV : 0;
@@ -662,7 +685,8 @@ class TrackingShooter {
             // the formula covers every spot 39+ in out, even where the simulator finds no clean shot (team, Dec 12)
             double fAt = geo != null ? shot.formulaRpmAt(geo[0], geo[1]) : Double.NaN;
             double base = reachable ? shot.rpm(w) : !Double.isNaN(fAt) ? fAt : targetRpm > 0 ? targetRpm - trim : outtakeRpm;
-            if (TEST_MODEL) base = testModelRpm(sotmGeo != null ? sotmGeo[0] : Double.NaN, sotmGeo != null ? sotmGeo[1] : Double.NaN);   // Dec 13 fit, for the (moving) shot
+            if (TEST_MODEL) base = testModelRpm(sotmGeo != null ? sotmGeo[0] : Double.NaN, sotmGeo != null ? sotmGeo[1] : Double.NaN)
+                    * CellShot.RPM_SCALE;   // Dec 13 formula, for the (moving) shot; operator L1 + D-pad = all shots +-3% (saved)
             else if (!Double.isNaN(FIXED_RPM)) base = FIXED_RPM;   // fixed RPM: the calculation is ignored
             else if (geo != null) {
                 double w0 = Math.max(0, 1 - Math.abs(geo[1]) / HEAD_ON_FADE_DEG);
@@ -850,7 +874,9 @@ class TrackingShooter {
         double fallTps = rpmHistN > 0 ? (pre - rpm) * GEAR_RATIO * TICKS_PER_REV / 60 : 0;
         // a ball = below target AND the wheel itself just FELL (a target that jumps up while driving is not a ball: the
         // digital twin counted 25-27 balls for 24 that way; coasting after a target drop falls ~27 tps in 100 ms, and only after a big target DROP)
-        if (gateArmed && !inDip && errTps > SHOT_DIP_TPS_TS && fallTps > 0.5 * SHOT_DIP_TPS_TS) {
+        // ...and not within SHOT_REFRACTORY_MS of the last one (the reading bouncing one 43 RPM step at the end of a dip
+        // counted the same ball twice; balls are >= 0.37 s apart even at full feed)
+        if (gateArmed && !inDip && errTps > SHOT_DIP_TPS_TS && fallTps > SHOT_FALL_TPS && now - lastShotMs > SHOT_REFRACTORY_MS) {
             inDip = true; shots++; lastShotMs = now;
             dipRec = new double[]{now, geo != null ? geo[0] : Double.NaN, geo != null ? geo[1] : Double.NaN, targetRpm, pre, rpm,
                     vFilt, Math.abs(aimErr) < 90 ? aimErr : Double.NaN, shooterSpeed};

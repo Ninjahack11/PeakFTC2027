@@ -532,6 +532,16 @@ public abstract class MatchTeleOp extends LinearOpMode {
                     : w == null ? (sh.winReady ? String.format("%.0f in, %.0f deg: NO SAFE SHOT, move (best: 24-34 in in front, or 54-66 in from the side)", geo[0], geo[1]) : "solving...")
                     : String.format("%.0f in, %.0f deg side | %.0f RPM +-%.0f | aim +-%.1f deg", geo[0], geo[1], sh.shot.rpm(w), sh.half, w.aimHalf()));
             telemetry.addData("RPM", String.format("%.0f / %.0f (all x%.2f)%s", rpm, targetRpm, CellShot.RPM_SCALE, sh.trim != 0 ? String.format(" (trim %+.0f, op TRIANGLE = 0)", sh.trim) : ""));
+            // the last 3 balls the shooter saw leave: wheel speed just before each vs its target, and the turret's aim error
+            if (sh.shotsLogged > 0) {
+                StringBuilder lb = new StringBuilder();
+                for (int i = Math.max(0, sh.shotsLogged - 3); i < sh.shotsLogged; i++) {
+                    double[] r = sh.shotRecord(i);
+                    if (r != null) lb.append(String.format("%s%+.0f rpm %s", lb.length() > 0 ? " | " : "", r[4] - r[3],
+                            Double.isNaN(r[7]) ? "" : String.format("%+.1f deg", r[7])));
+                }
+                telemetry.addData("LAST BALLS", "%s  (%d seen)", lb, sh.shotsLogged);
+            }
             telemetry.addData("TURRET", String.format("%.1f deg | %s%s | camera vs odometry %+.1f deg", sh.turretDeg, sh.aim,
                     sh.aimed && sh.autoAim && loc.posKnown ? " | LOCKED" : "", sh.aimCheck));
             // CAMERA CHECK: our CELL's tags in the picture. Head-on and locked, this should be ~0 (the turret points at the
