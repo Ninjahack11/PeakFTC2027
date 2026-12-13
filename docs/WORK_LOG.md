@@ -76,6 +76,6 @@ Summaries of every robot-code session, what went wrong, what worked, and what's 
 - Field-test the 4 autos end to end (spots, tip detection, parks).
 - Re-test Match RED field-centric with the right START SPOT.
 - Robot-test the Dec 13 shooting: side spot volleys with the tracker on, then pull `shot_log.csv` + `shot_track.txt` and refit (the formula is fitted at 34–62 in; 62–80 in needs data).
-- Watch the partner autos' side spot next to the FLOWER (~0.8 in beyond the margin).
+- Side spot moved to 48 in / 35° (same sim hit rate, more room, flattest RPM); watch the partner autos near the FLOWER the first time.
 - `PositionLockController.java` is unused; team to decide whether to delete.
 - `PathTest` still uses an older Blue Top Garden shoot pose (y 115).

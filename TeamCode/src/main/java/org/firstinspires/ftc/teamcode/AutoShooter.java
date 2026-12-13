@@ -112,7 +112,7 @@ class AutoShooter {
      * then moved in (never under MIN_SHOT_IN). Pedro pose, facing the cell.
      */
     static Pose shootSpot(boolean red, int sigma) {
-        double[] sideSpot = TrackingShooter.sideSpot(red, sigma);   // Dec 13: TeleOp's SQUARE spot (45 in, 30 deg, away side)
+        double[] sideSpot = TrackingShooter.sideSpot(red, sigma);   // Dec 13: TeleOp's SQUARE spot (48 in, 35 deg, away side)
         if (sideSpot != null) return pedro(sideSpot);
         for (double side : SPOT_SIDES_DEG)
             for (double d = TrackingShooter.FAV_DIST_IN; d >= TrackingShooter.MIN_SHOT_IN; d -= 0.5) {

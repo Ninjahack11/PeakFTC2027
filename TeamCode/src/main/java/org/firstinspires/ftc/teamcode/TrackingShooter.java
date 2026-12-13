@@ -436,11 +436,13 @@ class TrackingShooter {
      * THE SIDE SHOOTING SPOT (Dec 13), for TeleOp SQUARE and all 4 autos: the ball exit SIDE_SPOT_IN from our up CELL's
      * mouth, SIDE_SPOT_DEG to the side, on the side AWAY from the other alliance's HIVE (blue: +x, red: -x). The robot
      * stays SQUARE to the field (facing the HIVE's line) and the turret turns the rest: the robot is a 18 in box, and
-     * turned 30 deg toward the cell its corner hits the wall, so it could only get to 42 in; square it fits at 45 in
-     * (the extra inch the team saw helping). Aim sim + tracker test: 44-48 in at 25-35 deg lands 98-100%.
+     * turned toward the cell its corner hits the wall (at 30 deg it could only get to 42 in; square it fits farther:
+     * the extra inch the team saw helping). 48 in / 35 deg (2nd pass): same 97.8% as 45 / 30 in the ensemble sim, but
+     * 1.3 in more room from the wall / flower everywhere (45 / 30 had 0.6 in), and 48 in is where the RPM is lowest, so a
+     * distance error there changes nothing. Every auto drive to / from it checked clear (FieldPlanner).
      * Returns the robot centre {x, y, heading} (field), or null if no spot fits (FieldPlanner: walls, HIVE, flowers).
      */
-    static final double SIDE_SPOT_IN = 45, SIDE_SPOT_DEG = 30;
+    static final double SIDE_SPOT_IN = 48, SIDE_SPOT_DEG = 35;
     static double[] sideSpot(boolean red, int sigma) {
         for (double s = SIDE_SPOT_DEG; s >= 20; s -= 5)
             for (double d = SIDE_SPOT_IN; d >= MIN_SHOT_IN; d -= 1) {

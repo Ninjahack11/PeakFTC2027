@@ -56,7 +56,7 @@ import java.util.concurrent.Future;
  *                       the target RPM = stopper stays SHUT and the controller buzzes until it is.
  *   L2 (hold) ......... INTAKE while held: collect balls, stopper stays CLOSED
  *   R1 (hold) ......... INTAKE REVERSE (stopper closed), same as the operator's R1
- *   SQUARE (hold) ..... drive to THE SIDE SPOT: 45 in out, 30 deg to the side of our up CELL, on the side AWAY from
+ *   SQUARE (hold) ..... drive to THE SIDE SPOT: 48 in out, 35 deg to the side of our up CELL, on the side AWAY from
  *                       the other alliance's HIVE, robot square to the field (turret aims). Same spot as the autos.
  *   TRIANGLE (hold) ... AUTO-PARK in our LOADING ZONE (rumbles at 0:20 left)
  *   CIRCLE ............ STOP shooter + intake + feeding     CROSS ... back to automatic (stopper too)
@@ -95,7 +95,7 @@ public abstract class MatchTeleOp extends LinearOpMode {
     // SQUARE: the two favourite shooting spots, one each side of our up CELL (angled, not too sharp), at the tested
     // shooting distance (TrackingShooter.FAV_DIST_IN = 40 in, team field test). One of the 4 spots per alliance hits a
     // wall/flower and is skipped.
-    // Dec 13: SQUARE = TrackingShooter.sideSpot (45 in, 30 deg, away from the other HIVE, robot square to the field).
+    // Dec 13: SQUARE = TrackingShooter.sideSpot (48 in, 35 deg, away from the other HIVE, robot square to the field).
     static final double FAV_DIST_IN = TrackingShooter.SIDE_SPOT_IN, FAV_SIDE_DEG = TrackingShooter.SIDE_SPOT_DEG;
     static final double REPLAN_MS = 500, WAYPOINT_IN = 6, TURN_NEAR_IN = 15;
     static final double AUTO_DRIVE_MAX = 0.55, AUTO_DRIVE_KP = 0.03, AUTO_TURN_KP = 1.2, AUTO_TURN_MAX = 0.4;
