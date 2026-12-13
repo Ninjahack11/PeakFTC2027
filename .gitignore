@@ -9,3 +9,4 @@ local.properties
 # Mac junk
 .DS_Store
 *.bak
+graphify-out/

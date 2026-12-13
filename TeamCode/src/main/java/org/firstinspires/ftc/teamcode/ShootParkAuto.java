@@ -15,10 +15,10 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
  *
  * This wall starts BEHIND our up-CELL. If the garden robot TIPS our HIVE, our up-CELL flips to THIS side and faces
  * this wall: then we can shoot from right here, with Match TeleOp's shooting (TrackingShooter: same tracking, aim,
- * RPM and feeding), from the tested 40 in spot straight in front of it (about 1 in off our start wall).
+ * RPM and feeding), from TeleOp's SQUARE spot (TrackingShooter.sideSpot: 45 in, 30 deg, away from the other HIVE).
  *  1. Pull off the wall (LEAVE), turret looking at our HIVE (wheel idling)
  *  2. Watch for the TIP (our HIVE's tags, from their heights). Seen with SHOOT_MIN_LEFT_S (15 s) or more left:
- *     back to the 40 in spot, shoot all 4, then rush to park.
+ *     across the pull-off line, back to the side spot (avoids the FLOWER), shoot all 4, then straight to park.
  *  3. 15 s left and no TIP seen (no tags of our HIVE's new up-CELL): park, preloads kept for TeleOp.
  *  PARK: just over the LOADING ZONE line (manual: "at least partially in the LOADING ZONE", checked at the end of
  *  AUTO), at the zone's audience-side corner, so the garden robot has the zone's HIVE end to park in.
@@ -37,7 +37,7 @@ public abstract class ShootParkAuto extends LinearOpMode {
     static double SETTLE_MS = 250;
     static final double DRIVE_TIMEOUT_MS = 3500, PARK_TIMEOUT_MS = 5000, AT_POSE_IN = 1.5;
 
-    private enum Step { DELAY, PULL_OFF, WATCH, TO_SPOT, SETTLE, SHOOT, BACK_OUT, PARK, DONE }
+    private enum Step { DELAY, PULL_OFF, WATCH, TO_WAY, TO_SPOT, SETTLE, SHOOT, PARK, DONE }
 
     private Follower follower;
 
@@ -55,8 +55,12 @@ public abstract class ShootParkAuto extends LinearOpMode {
         final int tippedSigma = -startSigma;                         // after a TIP our up CELL faces THIS wall
         Pose spot = AutoShooter.shootSpot(red, tippedSigma);
         Path pullOff = paths.pulloffthewall();
-        Path toSpot = Paths.line(paths.pullOffPose(), spot).linear(paths.pullOffPose(), spot);
-        Path backOut = Paths.line(spot, paths.pullOffPose()).constant(paths.pullOffPose());   // off the wall before the drive along it
+        // Dec 13: TeleOp's side spot (45 in, 30 deg, away side). Straight there passes a FLOWER, so: across at the pull-off
+        // line first, then straight back to the spot. After the volley: straight to park (checked clear, FieldPlanner).
+        Pose way = new Pose(spot.x(), paths.pullOffPose().y(), paths.pullOffPose().heading());
+        Path toWay = Paths.line(paths.pullOffPose(), way).constant(way);
+        Path toSpot = Paths.line(way, spot).linear(way, spot);
+        Path parkFromSpot = Paths.line(spot, paths.parkPose()).constant(paths.parkPose());
         Path park = paths.park();
 
         Thread.sleep(500);
@@ -94,9 +98,11 @@ public abstract class ShootParkAuto extends LinearOpMode {
             if (step.ordinal() <= Step.WATCH.ordinal()) gun.holdTurretDeg = gun.turretToward(red, tippedSigma);
 
             // Safety: running out of time -> stop and park now
-            if (t > BAIL_TO_PARK_S && step.ordinal() < Step.BACK_OUT.ordinal() && step != Step.DELAY && step != Step.PULL_OFF) {
+            if (t > BAIL_TO_PARK_S && step.ordinal() < Step.PARK.ordinal() && step != Step.DELAY && step != Step.PULL_OFF) {
                 gun.stopVolley();
-                step = step.ordinal() >= Step.TO_SPOT.ordinal() ? startBackOut(gun, backOut, stepTimer) : startPark(gun, park, stepTimer);
+                step = step.ordinal() >= Step.TO_WAY.ordinal()
+                        ? startPark(gun, Paths.line(follower.pose(), paths.parkPose()).constant(paths.parkPose()), stepTimer)
+                        : startPark(gun, park, stepTimer);
             }
 
             switch (step) {
@@ -117,10 +123,16 @@ public abstract class ShootParkAuto extends LinearOpMode {
                     if (tipped && left >= SHOOT_MIN_LEFT_S) {
                         gun.spinUp = true;                            // full speed on the way (TeleOp: R2 while driving)
                         gun.holdTurretDeg = Double.NaN;               // track our (new) up CELL
-                        follower.follow(toSpot);
-                        step = Step.TO_SPOT; stepTimer.reset();
+                        follower.follow(toWay);
+                        step = Step.TO_WAY; stepTimer.reset();
                     } else if (left < SHOOT_MIN_LEFT_S) {
                         step = startPark(gun, park, stepTimer);       // 15 s left, no TIP seen: park
+                    }
+                    break;
+                case TO_WAY:
+                    if (arrived(way, stepTimer, DRIVE_TIMEOUT_MS)) {
+                        follower.follow(toSpot);
+                        step = Step.TO_SPOT; stepTimer.reset();
                     }
                     break;
                 case TO_SPOT:
@@ -138,11 +150,8 @@ public abstract class ShootParkAuto extends LinearOpMode {
                 case SHOOT:
                     if (gun.volleyDone()) {
                         fired = gun.volleyFired();
-                        step = startBackOut(gun, backOut, stepTimer);   // rush to park
+                        step = startPark(gun, parkFromSpot, stepTimer);   // rush to park
                     }
-                    break;
-                case BACK_OUT:
-                    if (arrived(paths.pullOffPose(), stepTimer, DRIVE_TIMEOUT_MS)) step = startPark(gun, park, stepTimer);
                     break;
                 case PARK:
                     if (arrived(paths.parkPose(), stepTimer, PARK_TIMEOUT_MS)) {
@@ -163,15 +172,6 @@ public abstract class ShootParkAuto extends LinearOpMode {
             telemetry.update();
         }
         gun.stop();
-    }
-
-    private Step startBackOut(AutoShooter gun, Path backOut, ElapsedTime stepTimer) {
-        gun.spinUp = false;
-        gun.holdTurretDeg = 0;                // back to centre: TeleOp keeps the same encoder zero
-        gun.intake = TrackingShooter.Intake.HOLD;
-        follower.follow(backOut);
-        stepTimer.reset();
-        return Step.BACK_OUT;
     }
 
     private Step startPark(AutoShooter gun, Path park, ElapsedTime stepTimer) {

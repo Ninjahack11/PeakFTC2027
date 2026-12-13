@@ -54,9 +54,10 @@ import java.util.concurrent.Future;
  *   R2 (hold) ......... SHOOT right where you are: aims, spins to the target RPM, then the stopper opens and stays
  *                       open while R2 is held, intake at full power. No distance limits (Dec 13). Wheel not at
  *                       the target RPM = stopper stays SHUT and the controller buzzes until it is.
- *   L2 (press) ........ INTAKE on / off: collect balls, stopper stays CLOSED
+ *   L2 (hold) ......... INTAKE while held: collect balls, stopper stays CLOSED
  *   R1 (hold) ......... INTAKE REVERSE (stopper closed), same as the operator's R1
- *   SQUARE (hold) ..... drive to the nearer FAVOURITE shooting spot (40 in out, 20 deg to the side of our up CELL)
+ *   SQUARE (hold) ..... drive to THE SIDE SPOT: 45 in out, 30 deg to the side of our up CELL, on the side AWAY from
+ *                       the other alliance's HIVE, robot square to the field (turret aims). Same spot as the autos.
  *   TRIANGLE (hold) ... AUTO-PARK in our LOADING ZONE (rumbles at 0:20 left)
  *   CIRCLE ............ STOP shooter + intake + feeding     CROSS ... back to automatic (stopper too)
  *   L1 ................ STOPPER BY HAND: toggles OPEN / CLOSED, overrides everything (CROSS = automatic again)
@@ -75,6 +76,12 @@ import java.util.concurrent.Future;
  *   D-pad left/right .. AIM TRIM 0.5 deg left/right (saved)   CROSS ... "that went in": save this spot + RPM, refit
  *   L1 + D-pad up/down  ALL RPM 3% faster / slower, every distance, saved (autos too)
  *   SHARE (hold 2 s) .. DELETE all saved makes: RPM from physics again (then re-save good ones with CROSS)
+ *   LEFT STICK PRESS .. SHOT TRACKER on / off (for RPM testing; works on the Logitech operator pad, PS4 touchpad too).
+ *                       While on, the operator's buttons ONLY record the last volley's balls, one press per ball:
+ *                       A (PS4 CROSS) in, X (SQUARE) short, Y (TRIANGLE) long, B (CIRCLE) hit the rim and bounced out,
+ *                       D-pad left / right missed left / right, D-pad down undo. BACK-hold delete is off while on. The screen shows only
+ *                       the table (distance / side angle / target RPM / wheel RPM / result): take ONE photo of it.
+ *                       Also saved to /sdcard/FIRST/settings/shot_track.txt.
  * ==========================================================================================================
  */
 public abstract class MatchTeleOp extends LinearOpMode {
@@ -88,7 +95,8 @@ public abstract class MatchTeleOp extends LinearOpMode {
     // SQUARE: the two favourite shooting spots, one each side of our up CELL (angled, not too sharp), at the tested
     // shooting distance (TrackingShooter.FAV_DIST_IN = 40 in, team field test). One of the 4 spots per alliance hits a
     // wall/flower and is skipped.
-    static final double FAV_DIST_IN = TrackingShooter.FAV_DIST_IN, FAV_SIDE_DEG = 20;
+    // Dec 13: SQUARE = TrackingShooter.sideSpot (45 in, 30 deg, away from the other HIVE, robot square to the field).
+    static final double FAV_DIST_IN = TrackingShooter.SIDE_SPOT_IN, FAV_SIDE_DEG = TrackingShooter.SIDE_SPOT_DEG;
     static final double REPLAN_MS = 500, WAYPOINT_IN = 6, TURN_NEAR_IN = 15;
     static final double AUTO_DRIVE_MAX = 0.55, AUTO_DRIVE_KP = 0.03, AUTO_TURN_KP = 1.2, AUTO_TURN_MAX = 0.4;
     static final double DRIVE_RAMP_PER_S = 4.0;       // drive powers change at most this much per second (0 -> 1 in 0.25 s)
@@ -111,7 +119,38 @@ public abstract class MatchTeleOp extends LinearOpMode {
     static double[] spotFor(boolean red, int sigma, double dIn, double sideDeg) { return TrackingShooter.spotFor(red, sigma, dIn, sideDeg); }
 
     private Follower follower;
-    private final boolean[] held = new boolean[16];
+    private final boolean[] held = new boolean[24];
+
+    // ---- SHOT TRACKER (operator TOUCHPAD): one row per ball, for fitting RPM(distance, side angle) ----
+    private boolean trackMode = false;
+    private final List<String> trackRows = new ArrayList<>();
+    private int trackIn = 0, trackNo = 0;
+    /** Last volley, captured while R2 was held: {distance in, side deg, target RPM, wheel RPM, battery V}. NaN = none yet. */
+    private final double[] trackSnap = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+
+    private void trackAdd(String code) {
+        if (Double.isNaN(trackSnap[2])) return;                     // no volley shot yet: nothing to record
+        trackNo++;
+        if (code.equals("IN")) trackIn++;
+        String d = Double.isNaN(trackSnap[0]) ? "--" : String.format("%.0f", trackSnap[0]);
+        String sd = Double.isNaN(trackSnap[1]) ? "--" : String.format("%+.0f", trackSnap[1]);
+        trackRows.add(String.format("%d) %s/%s/%.0f/%.0f %s", trackNo, d, sd, trackSnap[2], trackSnap[3], code));
+        trackSave(String.format("%d,%s,%s,%.0f,%.0f,%.2f,%s", trackNo, d, sd, trackSnap[2], trackSnap[3], trackSnap[4], code));
+    }
+
+    private void trackUndo() {
+        if (trackRows.isEmpty()) return;
+        String last = trackRows.remove(trackRows.size() - 1);
+        if (last.endsWith(" IN")) trackIn--;
+        trackNo--;
+        trackSave("UNDO " + (trackNo + 1));
+    }
+
+    private static void trackSave(String line) {
+        try (java.io.FileWriter fw = new java.io.FileWriter(AppUtil.getInstance().getSettingsFile("shot_track.txt"), true)) {
+            fw.write(line + "\n");
+        } catch (Exception ignored) { }
+    }
 
     private boolean pressed(boolean now, int i) { boolean p = now && !held[i]; held[i] = now; return p; }
 
@@ -277,21 +316,34 @@ public abstract class MatchTeleOp extends LinearOpMode {
             // L1: stopper BY HAND, toggles OPEN / CLOSED and overrides everything (CROSS = automatic again)
             if (pressed(driver.left_bumper, 9)) gateOverride = gateOverride > 0 ? -1 : 1;
             if (pressed(driver.share, 1) && odoOk) loc.setFieldHeading(allianceFwd);   // "facing away from me now"
-            if (pressed(driver.left_trigger > 0.2, 12)) intakeToggle = !intakeToggle;   // L2: toggle intake (stopper CLOSED)
-            if (stopped) intakeToggle = false;
-            boolean intakeHeld = intakeToggle;
+            boolean intakeHeld = driver.left_trigger > 0.2 && !stopped;   // L2 HOLD: intake on (stopper CLOSED) while held
             boolean shootHeld = driver.right_trigger > 0.2 && !stopped;    // R2: stopper OPEN + intake feeds (shoot)
             boolean parkHeld = driver.triangle;
             boolean favHeld = driver.square;                               // SQUARE: go to the nearer favourite spot
+            // SHOT TRACKER: operator LEFT STICK press (Logitech) or PS4 TOUCHPAD toggles. While on, the operator's buttons only record results (below).
+            if (pressed(operator.left_stick_button || operator.touchpad, 16)) {
+                trackMode = !trackMode;
+                if (trackMode) trackSave("# session " + new java.util.Date() + " | " + (red ? "RED" : "BLUE")
+                        + " | n,distIn,sideDeg,targetRpm,wheelRpm,batteryV,result");
+            }
+            if (trackMode) {
+                if (pressed(operator.cross, 17)) trackAdd("IN");
+                if (pressed(operator.square, 18)) trackAdd("SHORT");
+                if (pressed(operator.triangle, 19)) trackAdd("LONG");
+                if (pressed(operator.circle, 20)) trackAdd("RIM");
+                if (pressed(operator.dpad_left, 21)) trackAdd("LEFT");
+                if (pressed(operator.dpad_right, 22)) trackAdd("RIGHT");
+                if (pressed(operator.dpad_down, 23)) trackUndo();
+            }
             if (pressed(operator.options, 3)) sh.autoAim = !sh.autoAim;
             // operator L1 held + D-pad up/down: ALL shots 3% faster / slower (saved, autos too). Without L1: +-50 RPM now
             boolean scaleMode = operator.left_bumper;
-            if (pressed(operator.dpad_up, 4)) { if (scaleMode) calNote = sh.addRpmScale(0.03); else sh.addTrim(TRIM_STEP); }
-            if (pressed(operator.dpad_down, 5)) { if (scaleMode) calNote = sh.addRpmScale(-0.03); else sh.addTrim(-TRIM_STEP); }
-            if (pressed(operator.triangle, 6)) sh.zeroTrim();
+            if (!trackMode && pressed(operator.dpad_up, 4)) { if (scaleMode) calNote = sh.addRpmScale(0.03); else sh.addTrim(TRIM_STEP); }
+            if (!trackMode && pressed(operator.dpad_down, 5)) { if (scaleMode) calNote = sh.addRpmScale(-0.03); else sh.addTrim(-TRIM_STEP); }
+            if (!trackMode && pressed(operator.triangle, 6)) sh.zeroTrim();
             // AIM TRIM: operator D-pad left/right = 0.5 deg left/right, saved for every match
-            if (pressed(operator.dpad_left, 13)) calNote = sh.addAimTrim(0.5);
-            if (pressed(operator.dpad_right, 14)) calNote = sh.addAimTrim(-0.5);
+            if (!trackMode && pressed(operator.dpad_left, 13)) calNote = sh.addAimTrim(0.5);
+            if (!trackMode && pressed(operator.dpad_right, 14)) calNote = sh.addAimTrim(-0.5);
 
             // ================= DRIVE: sticks, or auto-drive (shoot spot / park) =================
             double y = dz(-driver.left_stick_y), x = dz(driver.left_stick_x), rx = dz(driver.right_stick_x);
@@ -307,22 +359,19 @@ public abstract class MatchTeleOp extends LinearOpMode {
             double[] auto = null;   // field target {x, y, heading or NaN}
             driveNote = "";
             if (favHeld && canAuto) {
-                // the two spots for the CELL that's up now (they move to the other side of the HIVE after a TIP)
-                double[] m = BiobuzzField.mouth(red, sigma), best = null;
-                double bestD = 1e9;
-                for (int sd = -1; sd <= 1; sd += 2) {
-                    double[] p = spotFor(red, sigma, FAV_DIST_IN, sd * FAV_SIDE_DEG);
-                    double d = Math.hypot(p[0] - fp[0], p[1] - fp[1]);
-                    if (d < bestD && clearPath(fp[0], fp[1], p[0], p[1], p[2])) { bestD = d; best = p; }
-                }
-                if (best == null) driveNote = "FAVOURITE SPOT: drive around the HIVE first";
+                // THE side spot for the CELL that's up now, on the side AWAY from the other alliance's HIVE (it moves to the
+                // other end of the HIVE after a TIP). Robot square to the field, turret turns to the cell (sideSpot).
+                double[] best = TrackingShooter.sideSpot(red, sigma);
+                double bestD = best == null ? 1e9 : Math.hypot(best[0] - fp[0], best[1] - fp[1]);
+                if (best == null) driveNote = "SIDE SPOT: none fits here";
+                else if (!clearPath(fp[0], fp[1], best[0], best[1], best[2])) driveNote = "SIDE SPOT: drive around the HIVE first";
                 else if (bestD > ARRIVE_IN) {
-                    auto = new double[]{best[0], best[1], Math.atan2(m[1] - best[1], m[0] - best[0])};   // face the cell
-                    driveNote = String.format("going to favourite spot (%.0f in)", bestD);
-                } else if (Math.abs(BiobuzzField.wrap(Math.atan2(m[1] - fp[1], m[0] - fp[0]) - fp[2])) > Math.toRadians(4)) {
-                    auto = new double[]{fp[0], fp[1], Math.atan2(m[1] - fp[1], m[0] - fp[0])};       // just turn to face it
-                    driveNote = "turning to face the cell";
-                } else driveNote = "AT FAVOURITE SPOT: hold R2";
+                    auto = new double[]{best[0], best[1], best[2]};
+                    driveNote = String.format("going to the side spot (%.0f in)", bestD);
+                } else if (Math.abs(BiobuzzField.wrap(best[2] - fp[2])) > Math.toRadians(4)) {
+                    auto = new double[]{fp[0], fp[1], best[2]};                                        // just square up
+                    driveNote = "squaring up at the side spot";
+                } else driveNote = "AT THE SIDE SPOT: hold R2";
             } else if (parkHeld && canAuto) {
                 double zx = red ? -60 : 60, zy = red ? 35 : -35;            // our LOADING ZONE (robot centre partly inside)
                 double ph = Math.round(fp[2] / (Math.PI / 2)) * (Math.PI / 2);   // square to the walls: corners clear
@@ -401,9 +450,9 @@ public abstract class MatchTeleOp extends LinearOpMode {
             }
 
             // OPERATOR CROSS: "that went in" -> save this spot + RPM (same file as Auto Shooter) and refit the model
-            if (pressed(operator.cross, 15)) calNote = sh.saveMake();
+            if (!trackMode && pressed(operator.cross, 15)) calNote = sh.saveMake();
             // OPERATOR SHARE held 2 s: delete ALL saved makes (bad saves pushed the RPM up) -> physics RPM again
-            if (!operator.share) clearHeld.reset();
+            if (!operator.share || trackMode) clearHeld.reset();
             else if (clearHeld.milliseconds() > 2000 && !clearedThisHold) { calNote = sh.clearMakes(); clearedThisHold = true; }
             if (!operator.share) clearedThisHold = false;
 
@@ -415,7 +464,7 @@ public abstract class MatchTeleOp extends LinearOpMode {
             cmd.reverse = operator.right_bumper || driver.right_bumper;   // R1 (either gamepad): intake REVERSE (clear a jam)
             cmd.intake = intakeHeld ? TrackingShooter.Intake.COLLECT : driverActive ? TrackingShooter.Intake.HOLD : TrackingShooter.Intake.OFF;
             cmd.aimActive = driverActive;
-            cmd.manualTurret = operator.square || operator.circle ? (operator.square ? TURRET_POWER : 0) - (operator.circle ? TURRET_POWER : 0) : Double.NaN;
+            cmd.manualTurret = !trackMode && (operator.square || operator.circle) ? (operator.square ? TURRET_POWER : 0) - (operator.circle ? TURRET_POWER : 0) : Double.NaN;
             cmd.holdTurretDeg = Double.NaN;
             cmd.searchAllowed = matchTimer.seconds() > 1;
             cmd.gateOverride = gateOverride;
@@ -428,6 +477,10 @@ public abstract class MatchTeleOp extends LinearOpMode {
             boolean wheelOn = cmd.wheelOn && !stopped;
             CellShot.Window w = sh.w;
             double targetRpm = sh.targetRpm, rpm = sh.rpm;
+            if (shooting && sh.gateArmed) {   // the volley's numbers, for the SHOT TRACKER
+                trackSnap[0] = geo != null ? geo[0] : Double.NaN; trackSnap[1] = geo != null ? geo[1] : Double.NaN;
+                trackSnap[2] = targetRpm; trackSnap[3] = sh.rpmFilt; trackSnap[4] = sh.vFilt;
+            }
 
             // ================= TELEMETRY =================
             TelemetryPacket live = new TelemetryPacket();
@@ -463,6 +516,11 @@ public abstract class MatchTeleOp extends LinearOpMode {
             telemetry.addData("RPM", String.format("%.0f / %.0f (all x%.2f)%s", rpm, targetRpm, CellShot.RPM_SCALE, sh.trim != 0 ? String.format(" (trim %+.0f, op TRIANGLE = 0)", sh.trim) : ""));
             telemetry.addData("TURRET", String.format("%.1f deg | %s%s | camera vs odometry %+.1f deg", sh.turretDeg, sh.aim,
                     sh.aimed && sh.autoAim && loc.posKnown ? " | LOCKED" : "", sh.aimCheck));
+            // CAMERA CHECK: our CELL's tags in the picture. Head-on and locked, this should be ~0 (the turret points at the
+            // CELL); from the side, it's the far-edge offset on purpose.
+            telemetry.addData("CAMERA CHECK", now - sh.camTagsMs < 300
+                    ? String.format("our tags %+.1f deg from the camera's centre | far-edge aim %.0f%%%s", sh.camTagsDeg, sh.edgeFrac * 100, sh.leftSide ? " | LEFT SIDE +10%" : "")
+                    : "our CELL's tags not in view");
             telemetry.addData("FIELD", (loc.posKnown ? String.format("x %.0f  y %.0f in  hdg %.0f deg | %s", fp[0], fp[1], Math.toDegrees(fp[2]), loc.note)
                     : odoOk ? "not found yet: point the camera at any HIVE" : "NO PINPOINT: robot-centric, default RPM") + " | start: " + startNote
                     + (sh.tipNote.isEmpty() ? "" : " | " + sh.tipNote));
@@ -476,7 +534,23 @@ public abstract class MatchTeleOp extends LinearOpMode {
             telemetry.addData("CALIBRATION", (sh.fitBusy ? "fitting..." : sh.fitNote) + (calNote.isEmpty() ? "" : " | " + calNote)
                     + (sh.aimTrim != 0 ? String.format(" | aim trim %+.1f", sh.aimTrim) : ""));
             telemetry.addData("DRIVE", (fieldCentric && odoOk ? "FIELD-CENTRIC" : "robot-centric") + String.format(" | intake %s | loop %.0f ms",
-                    stopped ? "OFF" : intakeHeld ? "COLLECTING (L2 to stop)" : "hold", dt * 1000));
+                    stopped ? "OFF" : intakeHeld ? "COLLECTING (L2 held)" : "hold", dt * 1000));
+            if (trackMode) {   // SHOT TRACKER screen only: one photo = all the data
+                telemetry.clear();
+                telemetry.addLine(String.format("SHOT TRACKER %s | in %d/%d (%.0f%%) | L-STICK press = exit", red ? "RED" : "BLUE",
+                        trackIn, trackNo, trackNo > 0 ? 100.0 * trackIn / trackNo : 0));
+                telemetry.addLine("A in  X short  Y long  B rim  <- left  -> right  v undo");
+                telemetry.addLine(String.format("NOW %s | %.0f RPM (wheel %.0f) | %.1f V", geo != null
+                        ? String.format("%.0f in, %+.0f deg", geo[0], geo[1]) : "no distance", targetRpm, sh.rpmFilt, sh.vFilt));
+                telemetry.addLine(Double.isNaN(trackSnap[2]) ? "last volley: none yet (shoot with R2)"
+                        : String.format("last volley: %s, %.0f RPM -> press one button per ball",
+                        Double.isNaN(trackSnap[0]) ? "no distance" : String.format("%.0f in %+.0f deg", trackSnap[0], trackSnap[1]), trackSnap[2]));
+                telemetry.addLine("n) dist/side/target/wheel result");
+                int from = Math.max(0, trackRows.size() - 40);
+                if (from > 0) telemetry.addLine("(" + from + " older rows in shot_track.txt)");
+                for (int i = from; i < trackRows.size(); i += 2)
+                    telemetry.addLine(trackRows.get(i) + (i + 1 < trackRows.size() ? "   " + trackRows.get(i + 1) : ""));
+            }
             telemetry.update();
         }
         if (pedro) follower.stop();

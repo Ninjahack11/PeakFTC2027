@@ -1,0 +1,7 @@
+FtcRobotController/
+doc/
+libs/
+gradle/
+*.wav
+*.png
+*.pdf

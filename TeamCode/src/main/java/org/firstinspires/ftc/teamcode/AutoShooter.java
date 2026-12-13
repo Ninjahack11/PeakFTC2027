@@ -106,11 +106,14 @@ class AutoShooter {
     void stop() { sh.stop(); }
 
     /**
-     * Where to shoot from: in front of our up CELL (sigma) at the tested distance (40 in from the ball exit), straight in
+     * Where to shoot from: TeleOp's side spot (TrackingShooter.sideSpot). Only if it doesn't fit: the old spot, in front
+     * of our up CELL (sigma) at the tested distance (40 in from the ball exit), straight in
      * if the robot fits there, else angled a little (up to 15 deg: a FLOWER sits next to the partner wall's spot), and only
      * then moved in (never under MIN_SHOT_IN). Pedro pose, facing the cell.
      */
     static Pose shootSpot(boolean red, int sigma) {
+        double[] sideSpot = TrackingShooter.sideSpot(red, sigma);   // Dec 13: TeleOp's SQUARE spot (45 in, 30 deg, away side)
+        if (sideSpot != null) return pedro(sideSpot);
         for (double side : SPOT_SIDES_DEG)
             for (double d = TrackingShooter.FAV_DIST_IN; d >= TrackingShooter.MIN_SHOT_IN; d -= 0.5) {
                 double[] f = TrackingShooter.spotFor(red, sigma, d, side);

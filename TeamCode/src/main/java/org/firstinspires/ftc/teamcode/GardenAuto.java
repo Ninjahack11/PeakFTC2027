@@ -16,12 +16,13 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
  *
  * SHOOTING = Match TeleOp's shooting (TrackingShooter via AutoShooter): Limelight + odometry tracking, turret on the
  * CELL the camera sees, "most room" RPM from the saved makes, same wheel control and feeding. From the TeleOp's tested
- * distance: 40 in from the ball exit, straight in front of our up CELL = about 1 in off the start wall.
+ * From TeleOp's SQUARE spot (TrackingShooter.sideSpot): 45 in from the ball exit, 30 deg to the side away from the
+ * other HIVE, robot square to the field (Dec 13).
  *
  * Our up-CELL starts with 3 NECTAR in it (manual 10.3.1); about 3 POLLEN more TIPS the HIVE. After a TIP the CELL
  * we shot at points DOWN, so launching at it again is a G417 risk and can spoil the TIP (manual 10.5.1). So:
  *
- *  1. Ease off the wall to the 40 in spot (LEAVE = not touching the wall)   wheel spins up, turret tracks
+ *  1. Pull straight off the wall, then to the side spot (LEAVE)             wheel spins up, turret tracks
  *  2. SHOOT 3 preloads (TeleOp feeding: each ball in the hit window)
  *  3. Watch for the TIP (tag heights, or our CELL's tags vanish) up to TIP_WAIT_MS
  *  4. No TIP seen -> SHOOT the 4th ball.  TIP seen -> keep it (TeleOp shoots it at the new up-CELL)
@@ -48,7 +49,7 @@ public abstract class GardenAuto extends LinearOpMode {
     static final double DRIVE_TIMEOUT_MS = 3500, PARK_TIMEOUT_MS = 5000;
     static final double AT_POSE_IN = 1.5;
 
-    private enum Step { TO_SPOT, SETTLE, SHOOT3, WATCH_TIP, SHOOT4, TO_GARDEN, INTO_CORNER, DWELL, BACK_AWAY, PARK, DONE }
+    private enum Step { PULL_OFF, TO_SPOT, SETTLE, SHOOT3, WATCH_TIP, SHOOT4, TO_GARDEN, INTO_CORNER, DWELL, BACK_AWAY, PARK, DONE }
 
     private Follower follower;
 
@@ -63,8 +64,9 @@ public abstract class GardenAuto extends LinearOpMode {
         TrackingShooter sh = gun.sh;
 
         final int startSigma = red ? BiobuzzField.RED_START_SIGMA : BiobuzzField.BLUE_START_SIGMA;
-        Pose spot = AutoShooter.shootSpot(red, startSigma);           // 40 in straight in front of our up CELL
-        Path toSpot = Paths.line(paths.start(), spot).constant(spot);
+        Pose spot = AutoShooter.shootSpot(red, startSigma);           // TeleOp's SQUARE spot: 45 in, 30 deg, away side
+        Path pullOff = paths.pulloffthewall();                         // straight off the wall first (no sliding along it)
+        Path toSpot = Paths.line(paths.pullOffPose(), spot).linear(paths.pullOffPose(), spot);
         Path toGarden = Paths.line(spot, paths.gardenTurnPose()).linear(spot, paths.gardenTurnPose());
         Path intoCorner = paths.intakegardenpollendriveintothecorner();
         Path backAway = paths.backawayfromthewall();
@@ -80,7 +82,7 @@ public abstract class GardenAuto extends LinearOpMode {
             telemetry.addLine("Turret CENTRED? Robot against the wall at its start tile? 4 preloads? Don't touch it now.");
             telemetry.addData("Pose", fmt(follower.pose()));
             telemetry.addData("Start should be", fmt(paths.start()));
-            telemetry.addData("Shoots from", "%s (40 in, same as TeleOp)", fmt(spot));
+            telemetry.addData("Shoots from", "%s (TeleOp SQUARE spot: %.0f in, %.0f deg to the side)", fmt(spot), TrackingShooter.SIDE_SPOT_IN, TrackingShooter.SIDE_SPOT_DEG);
             telemetry.addData("Calibration", "%d saved makes | %s", sh.savedMakes, sh.fitBusy ? "fitting... (wait before START)" : sh.fitNote);
             telemetry.addData("Limelight", sh.limelight == null ? "NOT FOUND: aims by odometry, the 4th ball is kept (can't see a TIP)"
                     : String.format("%s | HIVE tags in view: %d", sh.limelight.isConnected() ? "connected" : "NOT CONNECTED", sh.tagsThisFrame));
@@ -92,12 +94,12 @@ public abstract class GardenAuto extends LinearOpMode {
         gun.setStart(paths.start());
         ElapsedTime match = new ElapsedTime(), stepTimer = new ElapsedTime();
 
-        // 1. ease off the wall to the spot, spinning up on the way (turret tracks)
+        // 1. pull straight off the wall, then to the side spot, spinning up on the way (turret tracks)
         gun.spinUp = true;
         gun.intake = TrackingShooter.Intake.HOLD;
         gun.holdTurretDeg = Double.NaN;
-        follower.follow(toSpot);
-        Step step = Step.TO_SPOT;
+        follower.follow(pullOff);
+        Step step = Step.PULL_OFF;
         int fired = 0;
         boolean tipSeen = false;
         int tagFramesAtStart = 0;
@@ -117,6 +119,12 @@ public abstract class GardenAuto extends LinearOpMode {
             }
 
             switch (step) {
+                case PULL_OFF:
+                    if (arrived(paths.pullOffPose(), stepTimer, DRIVE_TIMEOUT_MS)) {
+                        follower.follow(toSpot);
+                        step = Step.TO_SPOT; stepTimer.reset();
+                    }
+                    break;
                 case TO_SPOT:
                     if (arrived(spot, stepTimer, DRIVE_TIMEOUT_MS)) {
                         follower.hold(spot);

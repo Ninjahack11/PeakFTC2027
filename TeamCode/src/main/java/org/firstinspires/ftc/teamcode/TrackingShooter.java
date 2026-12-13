@@ -55,9 +55,58 @@ class TrackingShooter {
     // Shooting distance (team field test, Dec 12): 40 in goes in, closer missed. R2 / the autos shoot from
     // FAV_DIST_IN or farther; SHOOT_DIST_SLOP_IN lets a spot that stops a little short still count.
     static final double FAV_DIST_IN = 40, SHOOT_DIST_SLOP_IN = 3, MIN_SHOT_IN = FAV_DIST_IN - SHOOT_DIST_SLOP_IN;
-    /** EVERY shot (TeleOp R2 + all autos) at this RPM, from anywhere: the RPM calculation is ignored (team, Dec 12).
-     *  Operator D-pad up/down still trims +-50 on top. Set to Double.NaN to go back to the calculated RPM. */
-    static final double FIXED_RPM = 1760;
+    /** NaN = DISTANCE-BASED RPM (TeleOp R2 + all autos): the simulated shot for this exact spot (CellShot, with saved
+     *  makes), else the fitted formula (CellShot.rpmFormula, RPM_OFFSET -125). Operator D-pad still trims +-50.
+     *  Set a number (e.g. 1760, the team's tested fixed RPM) to shoot every shot at that RPM again. */
+    static final double FIXED_RPM = Double.NaN;
+    // HEAD-ON BOOST: straight in, the RPM was too low on the field (Dec 13). Added in full at 0 deg, fading to 0 at
+    // HEAD_ON_FADE_DEG to the side. Tune with the operator D-pad / RPM Test.
+    static final double HEAD_ON_BOOST_RPM = 0, HEAD_ON_FADE_DEG = 20;   // (boost replaced by STRAIGHT_RPM)
+    /** STRAIGHT SHOTS: head-on the RPM is this (team, Dec 13: the boost was way too high). Blends back to the distance
+     *  formula by HEAD_ON_FADE_DEG to the side. */
+    static final double STRAIGHT_RPM = 1825;
+    /**
+     * SHOT TRACKER FIT (Dec 13, 34 balls, tags 38-41, Match TeleOp tracker + 2 videos):
+     *     RPM(d) = FIT_A + FIT_C / (d - 26.5)        d = inches from the shooter exit to our up CELL's mouth
+     *            = 1602 + 2600 / (d - 26.5)          36 in 1876 | 38 in 1828 | 42 in 1770 | 45 in 1743 | 62 in 1675
+     * Maximum-likelihood fit: every ball scored IN / SHORT / LONG against a +-70 RPM "goes in" window (the physics
+     * window size) with 25 RPM per-ball speed error. 29/31 non-rim balls predicted right; the 2 misses are
+     * contradictions in the data itself (35 in: 1838 short but 1830 in; 43 in +34 deg: 1806 long AND in), so no
+     * distance-only equation can do better. Side angle not used: it moved with distance in the test, and the physics
+     * says it changes the RPM by < 10 up to 35 deg. Measured 34-62 in: below 32 in the RPM is held at the 32 in value;
+     * past 62 in it is an extrapolation (test 60-80 in next). No distance seen: 1820 (the middle of the makes).
+     */
+    static final boolean TEST_MODEL = true;   // true = the fit below; false = the older physics formula path
+    static final double FIT_A = 1602, FIT_C = 2600, FIT_MIN_IN = 32, NO_DISTANCE_RPM = 1820;
+    static double testModelRpm(double dIn) {
+        if (Double.isNaN(dIn)) return NO_DISTANCE_RPM;
+        return FIT_A + FIT_C / (Math.max(FIT_MIN_IN, dIn) - 26.5);
+    }
+    /** LEFT SIDE: the turret aims too sharp from the left of a HIVE -> add this fraction of the turret angle to the LEFT.
+     *  "Left" = left of the HIVE as you face it, more than LEFT_SIDE_MIN_DEG off centre. LEFT_SIDE_SIGN -1 flips sides. */
+    static final double LEFT_AIM_FRACTION = 0.0,   // Dec 13 aim sim: OFF (was 0.10)
+            LEFT_SIDE_MIN_DEG = 10, LEFT_SIDE_SIGN = 1;
+    /** NO BALL leaves unless the wheel is within this of the target (smoothed speed): stopper opens and the intake
+     *  feeds only inside +-SHOOT_RPM_TOL; feeding pauses whenever the wheel drops out of it. (Team, Dec 13.) */
+    static final double SHOOT_RPM_TOL = 25;
+    /**
+     * TURRET AIM (Dec 13 simulation, CellShot ball flight calibrated to the 34 tracker balls: launch 60 deg, 312.5 RPM
+     * per m/s; 300-400 balls per spot with aim +-1 deg, RPM +-25, distance +-1.5 in, side +-2 deg, launch +-0.5 deg):
+     * aim at the CENTRE of our up CELL's mouth, from the field position (odometry, corrected by every tag the Limelight
+     * sees). Over 77 spots (40-64 in, side -50..+50 deg) the centre lands 94.3% of balls; the best possible aim at each
+     * spot lands 94.9% (it is 0.3-1.8 deg toward the NEAR side). The old far-tag aim (edge shift) landed only 51-86% from
+     * the side (e.g. 43 in +34 deg: 65% vs 97%), the rim-outs seen in the test; the old LEFT +10% of the turret angle
+     * depended on which way the robot faced. Both are OFF. The solver's own aim offset is off too (it was solved at the
+     * simulator's speed, not the real one). Operator D-pad left/right still trims (saved).
+     */
+    static final boolean USE_SIM_AIM_OFFSET = false;
+    // FAR-EDGE AIM: from the side, aim at the CELL's far outer tag (e.g. 44/45 from the top-right corner, not 43): the
+    // most room. Field geometry (not camera steering): the aim point moves EDGE_SHIFT_IN along the CELL toward its far
+    // edge, fading in from EDGE_START_DEG to EDGE_FULL_DEG to the side. EDGE_AIM_FRACTION 1 = on the outer tag.
+    // Aim at the MIDDLE of the far pair of tags (2.75 and 6.5 in from the CELL centre -> 4.625 in), not the corner tag.
+    static final double EDGE_SHIFT_IN = (2.75 + 6.5) / 2, EDGE_START_DEG = 10, EDGE_FULL_DEG = 20, EDGE_AIM_FRACTION = 0.0;   // Dec 13 aim sim: OFF (was 1.0)
+    // STEEP-ANGLE BOOST: from the side the RPM needs ~50 more (team, Dec 13). Fades in from 20 to 30 deg, full beyond.
+    static final double SIDE_BOOST_RPM = 50, SIDE_BOOST_START_DEG = 20, SIDE_BOOST_FULL_DEG = 30;
     static final double SPINUP_GIVEUP_MS = 1500;     // spin-up allowance in the autos' volley time limit (the stopper no longer opens without speed)
     static final double LL_STALE_RESTART_MS = 1500;  // Limelight sent nothing new this long: restart it (every 3 s at most)
     // Aim at where the camera SEES our up CELL: trusted fully this long after its tags were last seen, then fades back
@@ -71,7 +120,8 @@ class TrackingShooter {
     static final double[] SCAN_DEG = {0, -40, -80, -40, 0, 40, 80, 40};   // turret sweep while the position is unknown
     static final double SCAN_DWELL_MS = 450, SCAN_POWER = 0.35;
     static final double SPIN_UP_RANGE_IN = 75, SPIN_DOWN_RANGE_IN = 95;   // "near": spin up inside 75, stop past 95
-    static final double IDLE_RPM_FRACTION = 0.6;      // near the cell, not shooting: wheel idles at 60% (no restarts from 0)
+    static final double IDLE_RPM_FRACTION = 1.00;      // Dec 13 RPM Test (all in): wheel held AT the shot RPM, no spin-up on R2. Was 0.90.
+    //      // near the cell, not shooting: idle at 90% (sim Dec 13: 100% of balls within +-25 at 1650-2000 RPM, fastest volleys, smaller spin-up spikes)
     static final double SHOOTER_RAMP_PER_S = 2.0;     // shooter power can rise at most this much per second (0 -> 1 in 0.5 s)
     static final double RECOVER_POWER = 0.85;         // between balls
     static final double LOW_V = 10.0, CRIT_V = 9.0;   // battery: scale things down below these
@@ -181,6 +231,9 @@ class TrackingShooter {
     private double mouthSeenMs = -1e9;
     double mouthOffIn = 0;
     int mouthSigma = 0, mouthTags = 0;
+    /** How far toward the far edge the aim is (0..1), and where our CELL's tags sit in the camera (deg, + = left). */
+    double edgeFrac = 0, camTagsDeg = Double.NaN, camTagsMs = -1e9;
+    boolean leftSide = false;
     // POD FAULT FALLBACK: the turret aims from each camera frame + the gyro's turn since (no position needed)
     private double visTargetDeg = 0, visHeadOdo = 0, visMs = -1e9;
     private double[] visGeo = null;
@@ -307,6 +360,33 @@ class TrackingShooter {
 
     /** Robot centre + heading {x, y, h} that puts the shooter exit dIn from our up CELL's mouth, sideDeg to the side,
      *  facing the mouth (the exit is the turret pivot, TURRET_X_MM in front of the centre). */
+    /**
+     * THE SIDE SHOOTING SPOT (Dec 13), for TeleOp SQUARE and all 4 autos: the ball exit SIDE_SPOT_IN from our up CELL's
+     * mouth, SIDE_SPOT_DEG to the side, on the side AWAY from the other alliance's HIVE (blue: +x, red: -x). The robot
+     * stays SQUARE to the field (facing the HIVE's line) and the turret turns the rest: the robot is a 18 in box, and
+     * turned 30 deg toward the cell its corner hits the wall, so it could only get to 42 in; square it fits at 45 in
+     * (the extra inch the team saw helping). Aim sim + tracker test: 44-48 in at 25-35 deg lands 98-100%.
+     * Returns the robot centre {x, y, heading} (field), or null if no spot fits (FieldPlanner: walls, HIVE, flowers).
+     */
+    static final double SIDE_SPOT_IN = 45, SIDE_SPOT_DEG = 30;
+    static double[] sideSpot(boolean red, int sigma) {
+        for (double s = SIDE_SPOT_DEG; s >= 20; s -= 5)
+            for (double d = SIDE_SPOT_IN; d >= MIN_SHOT_IN; d -= 1) {
+                double[] p = sideSpotAt(red, sigma, d, s);
+                if (FieldPlanner.fits(p[0], p[1], p[2])) return p;
+            }
+        return null;
+    }
+    static double[] sideSpotAt(boolean red, int sigma, double dIn, double sideAbsDeg) {
+        double away = red ? -1 : 1, side = Math.toRadians(-sigma * away * sideAbsDeg), hx = BiobuzzField.hiveX(red);
+        double ex = hx - sigma * dIn * Math.sin(side), ey = sigma * (CellShot.MOUTH_U + dIn * Math.cos(side));   // ball exit
+        double mx = hx, my = sigma * CellShot.MOUTH_U, L = Math.hypot(mx - ex, my - ey), ux = (mx - ex) / L, uy = (my - ey) / L;
+        double h = -sigma * Math.PI / 2;                                    // square to the field, facing the HIVE's line
+        double px = ex - ShotModel.EXIT_FWD_OF_PIVOT_IN * ux, py = ey - ShotModel.EXIT_FWD_OF_PIVOT_IN * uy;   // turret pivot
+        return new double[]{px - (TURRET_X_MM * Math.cos(h) - TURRET_Y_MM * Math.sin(h)) / IN,
+                py - (TURRET_X_MM * Math.sin(h) + TURRET_Y_MM * Math.cos(h)) / IN, h};
+    }
+
     static double[] spotFor(boolean red, int sigma, double dIn, double sideDeg) {
         double sr = Math.toRadians(sideDeg), hx = BiobuzzField.hiveX(red);
         double ex = hx - sigma * dIn * Math.sin(sr), ey = sigma * (CellShot.MOUTH_U + dIn * Math.cos(sr));
@@ -507,7 +587,14 @@ class TrackingShooter {
             // the formula covers every spot 39+ in out, even where the simulator finds no clean shot (team, Dec 12)
             double fAt = geo != null ? shot.formulaRpmAt(geo[0], geo[1]) : Double.NaN;
             double base = reachable ? shot.rpm(w) : !Double.isNaN(fAt) ? fAt : targetRpm > 0 ? targetRpm - trim : outtakeRpm;
-            if (!Double.isNaN(FIXED_RPM)) base = FIXED_RPM;   // fixed RPM: the calculation is ignored
+            if (TEST_MODEL) base = testModelRpm(geo != null ? geo[0] : Double.NaN);   // shot tracker fit (Dec 13)
+            else if (!Double.isNaN(FIXED_RPM)) base = FIXED_RPM;   // fixed RPM: the calculation is ignored
+            else if (geo != null) {
+                double w0 = Math.max(0, 1 - Math.abs(geo[1]) / HEAD_ON_FADE_DEG);
+                base = base * (1 - w0) + STRAIGHT_RPM * w0;                                         // head-on: 1825
+                base += SIDE_BOOST_RPM * Math.max(0, Math.min(1, (Math.abs(geo[1]) - SIDE_BOOST_START_DEG)
+                        / (SIDE_BOOST_FULL_DEG - SIDE_BOOST_START_DEG)));                                  // steep angle: more
+            }
             double want = Math.max(0, Math.min(ShotModel.MAX_RPM, base + trim));
             if (step != 0 || Math.abs(want - targetRpm) > 8) targetRpm = want;
         }
@@ -540,10 +627,20 @@ class TrackingShooter {
             aim = "SEARCHING for HIVE tags (turret sweep)" + (odoOk ? "" : " -- no odometry!");
         } else {
             boolean camOnly = podFault && odoOk && visSigma == sigma && now - visMs < VIS_FRESH_MS;
+            // aim point: the mouth, moved toward the CELL's FAR edge (the outer tag on the side away from us) when we're
+            // off to the side. The CELL runs along field x, so "far" = the x direction away from the robot.
+            double sideDeg = geo != null ? Math.abs(geo[1]) : 0;
+            edgeFrac = EDGE_AIM_FRACTION * Math.max(0, Math.min(1, (sideDeg - EDGE_START_DEG) / (EDGE_FULL_DEG - EDGE_START_DEG)));
+            double aimX = mX - Math.signum(exX - mX) * EDGE_SHIFT_IN * edgeFrac, aimY = mY;
+            double edgeDeg = Math.toDegrees(BiobuzzField.wrap(Math.atan2(aimY - exY, aimX - exX) - Math.atan2(mY - exY, mX - exX)));
             double realTarget = (camOnly
-                    ? visTargetDeg - Math.toDegrees(BiobuzzField.wrap(odoHeading - visHeadOdo))   // camera + gyro
-                    : Math.toDegrees(BiobuzzField.wrap(Math.atan2(mY - exY, mX - exX) - fp[2])))
-                    + (w != null ? w.aimMid() : 0) + aimTrim;      // operator D-pad left/right trims this (saved)
+                    ? visTargetDeg - Math.toDegrees(BiobuzzField.wrap(odoHeading - visHeadOdo)) + edgeDeg   // camera + gyro
+                    : Math.toDegrees(BiobuzzField.wrap(Math.atan2(aimY - exY, aimX - exX) - fp[2])))
+                    + (USE_SIM_AIM_OFFSET && w != null ? w.aimMid() : 0) + aimTrim;   // operator D-pad left/right trims this (saved)
+            // LEFT SIDE: aiming too sharp from there -> add 10% of the turret angle toward the left (+)
+            // (shotGeometry side > 0 = robot to the RIGHT of the CELL as you face it, so left = side < 0)
+            leftSide = geo != null && LEFT_SIDE_SIGN * geo[1] < -LEFT_SIDE_MIN_DEG;
+            if (leftSide) realTarget += LEFT_AIM_FRACTION * Math.abs(realTarget);
             double target = realTarget;
             aim = Math.abs(target) > limit ? "OUT OF RANGE: turn the robot"
                     : camW > 0.99 ? String.format("ON TARGET (camera %d tag%s + odometry)", mouthTags, mouthTags == 1 ? "" : "s")
@@ -606,7 +703,7 @@ class TrackingShooter {
         boolean still = !odoOk || (driveSpeed < FEED_STILL_IN_S && Math.abs(rate) < MAX_SPIN_DEG_S);
         // No range / distance checks for now (team, Dec 13): R2 or an auto volley = shoot from wherever the robot is.
         shotOk = true;
-        boolean nearSpeed = wheelOn && Math.abs(targetRpm - rpmFilt) < Math.max(feedOk, 60);
+        boolean nearSpeed = wheelOn && Math.abs(targetRpm - rpmFilt) <= SHOOT_RPM_TOL;   // +-25 RPM, nothing looser
         // STOPPER: shooting (R2 held / auto volley) -> the stopper opens ONLY once the wheel is at the target RPM (within
         // max(feedOk, 60)), then is told OPEN every loop until shooting stops (R2 let go). Never at speed = never opens
         // (team, Dec 12: no more "open anyway after 1.5 s"); TeleOp buzzes the driver while it waits (waitingForSpeed).
@@ -625,21 +722,21 @@ class TrackingShooter {
         else if (shooting) {
             // STOPPER OPEN = intake at FULL power the whole time (team, Dec 13), after GATE_TRAVEL_MS for the servo to
             // move out of the way. (Was: pushed only while the wheel was in the hit window, after 600 ms: too timid.)
-            boolean go = gateArmed && gateOpenFor.milliseconds() > GATE_TRAVEL_MS;
+            boolean go = gateArmed && gateOpenFor.milliseconds() > GATE_TRAVEL_MS && nearSpeed;   // pause outside +-25
             if (!c.fullFeed) {
                 // ONE AT A TIME (auto volleys that must stop after N balls). A push STARTS when the wheel is in the hit
                 // window (or after FEED_MAX_WAIT_MS), then runs without stopping until that ball is seen leaving (wheel
                 // dip) or PUSH_MAX_MS, then waits for the wheel again. (Was: on only in the loops the speed was in the
                 // window -> the speed reading wobbling across the edge flicked the intake on/off = jitter, Dec 13.)
-                boolean inWindow = Math.abs(targetRpm - rpmFilt) < feedOk && still && (!autoAim || !loc.posKnown || Math.abs(aimErr) < FEED_AIM_DEG || aimed);
+                boolean inWindow = nearSpeed && still && (!autoAim || !loc.posKnown || Math.abs(aimErr) < FEED_AIM_DEG || aimed);
                 boolean canStart = gateArmed && gateOpenFor.milliseconds() > GATE_FIRST_MS;
                 if (pushing && (shots > shotsAtPush || pushTimer.milliseconds() > PUSH_MAX_MS || !gateArmed)) { pushing = false; feedWait.reset(); }
-                else if (!pushing && canStart && (inWindow || feedWait.milliseconds() > FEED_MAX_WAIT_MS)) { pushing = true; shotsAtPush = shots; pushTimer.reset(); }
+                else if (!pushing && canStart && inWindow) { pushing = true; shotsAtPush = shots; pushTimer.reset(); }   // only inside +-25 RPM
                 go = pushing;
             } else pushing = false;
             push = go ? FEED_POWER : 0;
-            feedNote = !gateArmed ? String.format("spinning up: %.0f / %.0f RPM", rpm, targetRpm)
-                    : push > 0 ? "FEEDING" : "opening stopper";
+            feedNote = !gateArmed ? String.format("spinning up: %.0f / %.0f RPM (opens at +-%.0f)", rpmFilt, targetRpm, SHOOT_RPM_TOL)
+                    : push > 0 ? "FEEDING" : !nearSpeed ? String.format("PAUSED: %.0f / %.0f RPM, waiting for +-%.0f", rpmFilt, targetRpm, SHOOT_RPM_TOL) : "opening stopper";
         } else if (c.intake == Intake.COLLECT) push = INTAKE_POWER;   // collect, stopper stays closed
         else if (c.intake == Intake.HOLD) push = INTAKE_IDLE_POWER;   // gentle hold so balls don't roll out
         else push = 0;
@@ -716,6 +813,10 @@ class TrackingShooter {
         if (!obs.isEmpty()) anyTagMs = now;                                  // saw at least one HIVE tag
         int ourCl = BiobuzzField.clusterOf(ourFirstTag(loc.sigma(red)));
         for (FieldLocalizer.Obs o : obs) if (BiobuzzField.clusterOf(o.id) == ourCl) { ourTagsMs = now; ourTagFrames++; break; }
+        // CAMERA CHECK: where our CELL's tags are in the picture (0 = straight ahead of the camera = the turret)
+        double sb = 0; int nb = 0;
+        for (FieldLocalizer.Obs o : obs) if (BiobuzzField.clusterOf(o.id) == ourCl) { sb += Math.toDegrees(Math.atan2(o.left, o.fwd)); nb++; }
+        if (nb > 0) { camTagsDeg = sb / nb; camTagsMs = now; }
         // the position fix needs a nearly still turret (exact angle); seeing our CELL to aim at doesn't: the angle at the
         // picture is corrected for its speed, and the turret then stops on the tags and the fixes start
         if (odoOk && Math.abs(turretRate) < TURRET_SEE_DEG_S) {
