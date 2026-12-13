@@ -44,7 +44,9 @@ public abstract class GardenAuto extends LinearOpMode {
     static double TIP_WAIT_MS = 1500;     // how long to watch for the TIP before shooting the 4th ball
     static double TAGS_GONE_MS = 500;     // our CELL's tags vanish this long = it tipped (they face under the HIVE now)
     static double BAIL_TO_PARK_S = 24;    // past this, go park no matter what (30 s auto)
-    static boolean COLLECT_GARDEN = true; // empty after the volley -> pick up the 4 GARDEN POLLEN for TeleOp
+    // Dec 13 (team): after shooting the intake runs in REVERSE while driving (no NECTAR pulled in), so no garden pickup.
+    static boolean COLLECT_GARDEN = false; // true = empty after the volley -> pick up the 4 GARDEN POLLEN for TeleOp
+    static final int PRELOADS = 4;
 
     static final double DRIVE_TIMEOUT_MS = 3500, PARK_TIMEOUT_MS = 5000;
     static final double AT_POSE_IN = 1.5;
@@ -115,7 +117,7 @@ public abstract class GardenAuto extends LinearOpMode {
             // Safety: running out of time -> go park now
             if (match.seconds() > BAIL_TO_PARK_S && step.ordinal() < Step.PARK.ordinal()) {
                 gun.stopVolley();
-                step = startPark(gun, step.ordinal() >= Step.TO_GARDEN.ordinal() ? parkFromGarden : parkFromSpot, stepTimer);
+                step = startPark(gun, step.ordinal() >= Step.TO_GARDEN.ordinal() ? parkFromGarden : parkFromSpot, stepTimer, fired + (step == Step.SHOOT3 || step == Step.SHOOT4 ? gun.volleyFired() : 0));
             }
 
             switch (step) {
@@ -180,12 +182,13 @@ public abstract class GardenAuto extends LinearOpMode {
                     break;
                 case BACK_AWAY:
                     if (arrived(paths.backAwayPose(), stepTimer, DRIVE_TIMEOUT_MS)) {
-                        step = startPark(gun, parkFromGarden, stepTimer);
+                        step = startPark(gun, parkFromGarden, stepTimer, 0);
                     }
                     break;
                 case PARK:
                     if (arrived(paths.parkPose(), stepTimer, PARK_TIMEOUT_MS)) {
                         follower.hold(paths.parkPose());
+                        if (gun.intake == TrackingShooter.Intake.REVERSE) gun.intake = TrackingShooter.Intake.OFF;   // parked: stop
                         step = Step.DONE;
                     }
                     break;
@@ -215,13 +218,15 @@ public abstract class GardenAuto extends LinearOpMode {
             stepTimer.reset();
             return Step.TO_GARDEN;
         }
-        return startPark(gun, parkFromSpot, stepTimer);
+        return startPark(gun, parkFromSpot, stepTimer, fired);
     }
 
-    private Step startPark(AutoShooter gun, Path park, ElapsedTime stepTimer) {
+    /** fired = balls shot so far: all PRELOADS gone -> intake REVERSE on the way (team: never pull in NECTAR); a ball still
+     *  in the robot (kept after a TIP, or never shot) -> gentle HOLD, so it isn't spat out. */
+    private Step startPark(AutoShooter gun, Path park, ElapsedTime stepTimer, int fired) {
         gun.spinUp = false;
         gun.holdTurretDeg = 0;                // back to centre: TeleOp keeps the same encoder zero
-        gun.intake = TrackingShooter.Intake.HOLD;
+        gun.intake = fired >= PRELOADS ? TrackingShooter.Intake.REVERSE : TrackingShooter.Intake.HOLD;
         follower.follow(park);
         stepTimer.reset();
         return Step.PARK;

@@ -24,8 +24,9 @@ public class BlueTopGardenPaths implements GardenPaths {
     public final Pose backawayfromthewall = poseFactory.of(110, 121.5, 360);
     private final Pose backtotheshootingspotStart = poseFactory.of(110, 121.5, 360);
     public final Pose backtotheshootingspot = poseFactory.of(82.54, 115, 270);   // 6.5 in closer than the pull-off spot: robust shot
-    // Dec 13: 3 in off the blue wall (was x 131.5 = 1 in); still ~8 in inside the LOADING ZONE (x 130.5-141.5)
-    public final Pose parkloadingzoneendnearertheHIVE = poseFactory.of(129.5, 51, 270);
+    // Dec 13 (team: don't park on the wall): 6 in off the blue wall (was x 131.5 = 1 in); robot still ~5 in inside the
+    // LOADING ZONE (x 130.5-141.5), like the partner autos' parks
+    public final Pose parkloadingzoneendnearertheHIVE = poseFactory.of(126.5, 51, 270);
     private final Pose parkloadingzoneendnearertheHIVEControl1 = poseFactory.of(118, 110, 0);
     private final Pose parkloadingzoneendnearertheHIVEControl2 = poseFactory.of(120, 72, 0);
 

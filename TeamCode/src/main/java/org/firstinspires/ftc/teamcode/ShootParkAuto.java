@@ -101,8 +101,8 @@ public abstract class ShootParkAuto extends LinearOpMode {
             if (t > BAIL_TO_PARK_S && step.ordinal() < Step.PARK.ordinal() && step != Step.DELAY && step != Step.PULL_OFF) {
                 gun.stopVolley();
                 step = step.ordinal() >= Step.TO_WAY.ordinal()
-                        ? startPark(gun, Paths.line(follower.pose(), paths.parkPose()).constant(paths.parkPose()), stepTimer)
-                        : startPark(gun, park, stepTimer);
+                        ? startPark(gun, Paths.line(follower.pose(), paths.parkPose()).constant(paths.parkPose()), stepTimer, step == Step.SHOOT ? gun.volleyFired() : 0)
+                        : startPark(gun, park, stepTimer, 0);
             }
 
             switch (step) {
@@ -126,7 +126,7 @@ public abstract class ShootParkAuto extends LinearOpMode {
                         follower.follow(toWay);
                         step = Step.TO_WAY; stepTimer.reset();
                     } else if (left < SHOOT_MIN_LEFT_S) {
-                        step = startPark(gun, park, stepTimer);       // 15 s left, no TIP seen: park
+                        step = startPark(gun, park, stepTimer, 0);    // 15 s left, no TIP seen: park (preloads kept)
                     }
                     break;
                 case TO_WAY:
@@ -150,12 +150,13 @@ public abstract class ShootParkAuto extends LinearOpMode {
                 case SHOOT:
                     if (gun.volleyDone()) {
                         fired = gun.volleyFired();
-                        step = startPark(gun, parkFromSpot, stepTimer);   // rush to park
+                        step = startPark(gun, parkFromSpot, stepTimer, fired);   // rush to park
                     }
                     break;
                 case PARK:
                     if (arrived(paths.parkPose(), stepTimer, PARK_TIMEOUT_MS)) {
                         follower.hold(paths.parkPose());
+                        if (gun.intake == TrackingShooter.Intake.REVERSE) gun.intake = TrackingShooter.Intake.OFF;   // parked: stop
                         step = Step.DONE;
                     }
                     break;
@@ -174,10 +175,11 @@ public abstract class ShootParkAuto extends LinearOpMode {
         gun.stop();
     }
 
-    private Step startPark(AutoShooter gun, Path park, ElapsedTime stepTimer) {
+    /** fired = balls shot: all 4 gone -> intake REVERSE on the way (team: never pull in NECTAR); else HOLD (keep them). */
+    private Step startPark(AutoShooter gun, Path park, ElapsedTime stepTimer, int fired) {
         gun.spinUp = false;
         gun.holdTurretDeg = 0;
-        gun.intake = TrackingShooter.Intake.HOLD;
+        gun.intake = fired >= 4 ? TrackingShooter.Intake.REVERSE : TrackingShooter.Intake.HOLD;
         follower.follow(park);
         stepTimer.reset();
         return Step.PARK;

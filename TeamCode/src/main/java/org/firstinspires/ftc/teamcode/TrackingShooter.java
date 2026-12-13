@@ -170,7 +170,9 @@ class TrackingShooter {
     static final double TURRET_STILL_DEG_S = 45;     // position fixes: only while the turret turns slower than this
     static final double TURRET_SEE_DEG_S = 150;      // aiming at the CELL it sees: up to this
 
-    enum Intake { OFF, HOLD, COLLECT }
+    enum Intake { OFF, HOLD, COLLECT, REVERSE }
+    /** Autos, moving after the last volley with the robot empty: intake spins outward so no NECTAR gets pulled in. */
+    static final double AUTO_REVERSE_POWER = 0.6;
 
     /** What the OpMode wants this loop. */
     static class Cmd {
@@ -858,6 +860,7 @@ class TrackingShooter {
             if (geo != null && geo[0] < TOO_CLOSE_IN) feedNote += String.format(" | TOO CLOSE (%.0f in): back up to 40-52 in", geo[0]);
         } else if (c.intake == Intake.COLLECT) push = INTAKE_POWER;   // collect, stopper stays closed
         else if (c.intake == Intake.HOLD) push = INTAKE_IDLE_POWER;   // gentle hold so balls don't roll out
+        else if (c.intake == Intake.REVERSE) push = -AUTO_REVERSE_POWER;   // auto after shooting: push away, take nothing in
         else push = 0;
         if (!c.reverse && !(shooting && gateArmed)) push *= Math.max(powerScale, 0.6);   // low battery: gentler intake (never while feeding)
         // INTAKE STALL: pushing hard but barely turning (balls jammed against the closed stopper, or full) ->
