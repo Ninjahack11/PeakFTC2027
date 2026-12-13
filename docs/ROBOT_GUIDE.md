@@ -42,7 +42,7 @@ All code is in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode/`.
 | R1 (hold) | Intake REVERSE (clear a jam), beats everything |
 | L1 (press) | Stopper override: toggles forced OPEN / forced CLOSED, beats everything |
 | CROSS | Clears stop + stopper override |
-| SQUARE (hold) | Auto-drive to THE SIDE SPOT: 48 in from the cell, 35° to the side, on the side AWAY from the other alliance's HIVE, robot square to the field (turret aims). Same spot the autos shoot from |
+| SQUARE (hold) | Auto-drive to THE SIDE SPOT: 46 in from the cell, 35° to the side, on the side AWAY from the other alliance's HIVE, robot square to the field (turret aims). Same spot the autos shoot from |
 | TRIANGLE (hold) | Auto-park in our LOADING ZONE (rumbles at 0:20 left) |
 | SHARE | "Robot is facing away from me now": resets field-centric forward |
 | D-pad left/right (INIT) | Pick the start spot (auto spots or UNKNOWN) |
@@ -64,11 +64,14 @@ All code is in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode/`.
 
 ## Autos
 
-- All 4 autos shoot from **the side spot** (`TrackingShooter.sideSpot`, same as TeleOp SQUARE): 48 in from the cell, 35° to the side away from the other alliance's HIVE, robot square to the field. Every drive to / from it was checked clear of walls, HIVE and flowers (`FieldPlanner`).
-- **Garden autos (Blue Top Garden / Red Bottom Garden):** pull straight off the wall → drive to the side spot → shoot 3 → watch for a HIVE tip → shoot the 4th → collect garden balls (kept for TeleOp) → park. Bails to park at 24 s.
-  - Shoot spot (Pedro): Blue (112.75, 130.55, −90°), Red (28.75, 10.95, 90°).
+The Driver Station's Match list has only the 4 autos below (the old "Auto BLUE" / `MainAuto` is hidden with `@Disabled`): all of them shoot with `TrackingShooter`, exactly like Match TeleOp (RPM formula, near-side aim, shoot on the move, feed checks, shot log).
+
+
+- All 4 autos shoot from **the side spot** (`TrackingShooter.sideSpot`, same as TeleOp SQUARE): 46 in from the cell, 35° to the side away from the other alliance's HIVE, robot square to the field. **No auto touches a wall after leaving its start:** every path keeps the robot's 18 in footprint ≥ 2.7 in from the walls (3.0–3.6 in at every stop), also while turning, and clear of the HIVE and flowers. Only the start pose touches (setup).
+- **Garden autos (Blue Top Garden / Red Bottom Garden):** pull straight off the wall → drive to the side spot → shoot 3 → watch for a HIVE tip → shoot the 4th → collect garden balls (kept for TeleOp; corner stop 3 in off both walls: if it misses the balls, move the corner pose toward the corner in 0.5 in steps) → park (3 in off the wall). Bails to park at 24 s.
+  - Shoot spot (Pedro): Blue (111.61, 128.88, −90°), Red (29.89, 12.62, 90°). Corner: Blue (129.5, 129.5), Red (12, 12). Park: Blue (129.5, 51), Red (12, 90.5).
 - **Partner autos (Blue Bottom / Red Top):** pull off the wall → watch for a tip. Tipped with ≥15 s left: drive across the pull-off line, then back to the side spot (the direct line clips a FLOWER), shoot 4, straight to park. Under 15 s or no tip: park. Bails at 24 s.
-  - Shoot spot (Pedro): Blue (112.75, 10.95, 90°), Red (28.75, 130.55, −90°). 1.3 in clear of the flower / wall beyond the 0.75 in safety margin.
+  - Shoot spot (Pedro): Blue (111.61, 12.62, 90°), Red (29.89, 128.88, −90°).
 - **Park** = only partly in the LOADING ZONE (~23 × 11 in), so partners have room. Park poses: Blue Bottom (126.5, 19.5, 90°), Red Top (15, 122, 270°), about 5 in over the line.
 - Start poses (Pedro): Blue Top Garden (82.54, 132.5, 270°), Blue Bottom (82.54, 9, 90°), Red Bottom Garden (58.96, 9, 90°), Red Top (58.96, 132.5, 270°).
 
@@ -76,7 +79,7 @@ All code is in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode/`.
 
 | What | Value | Where |
 |---|---|---|
-| **Shooter RPM** | **`RPM = 1090 + 9.11·d + 5117/(d − 25) − 7.8·(side/30)²`** (d = in from the ball exit to the cell mouth, side in °). 36 in 1883, 40 in 1796, 45 in 1756, side spot 48 in / 35°: 1740, lowest at 48.7 in, 55 in 1762, 62 in 1793, 70 in 1842. No distance known: 1790 | `TrackingShooter.testModelRpm`, `FIT_*` |
+| **Shooter RPM** | **`RPM = 1090 + 9.11·d + 5117/(d − 25) − 7.8·(side/30)²`** (d = in from the ball exit to the cell mouth, side in °). 36 in 1883, 40 in 1796, 45 in 1756, side spot 46 in / 35°: 1745, lowest at 48.7 in, 55 in 1762, 62 in 1793, 70 in 1842. No distance known: 1790 | `TrackingShooter.testModelRpm`, `FIT_*` |
 | How the RPM was found | Ball-flight physics calibrated to the 34 tracked balls (Dec 13) over launch angle, exit height, drag, backspin and RPM per m/s; best RPM per spot averaged over all models that fit | see WORK_LOG Dec 13 |
 | Best place to shoot | 40–52 in, up to ~40° to the side (sim 92–99% in). Under 37 in: TOO CLOSE | `TOO_CLOSE_IN` |
 | Turret aim | cell mouth centre (odometry + every tag the Limelight sees), leaning toward the cell's NEAR side by `2°·sin(180°·side/60°)` from 44 in out (0 head-on, 2° at 30°) | `AIM_NEAR_DEG`, `nearAimDeg` |
@@ -85,7 +88,7 @@ All code is in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode/`.
 | Saved trims | the first run of this code resets a saved `aimtrim` / `rpmscale` once (they were set for the old aim / RPM) and saves `shotmodel 2` | `SHOT_MODEL_VERSION` |
 | Driver screen | `LAST BALLS`: wheel speed vs target and turret aim error for the last 3 balls | `MatchTeleOp` |
 | Shot counter | wheel ≥ 35 ticks/s (75 RPM) below target AND it fell ≥ 23 ticks/s in ~100 ms, ≥ 200 ms after the last ball = a ball (digital twin: 1295/1296 counted, 0 extra) | `SHOT_DIP_TPS_TS`, `SHOT_FALL_TPS`, `SHOT_REFRACTORY_MS` |
-| Side spot | 48 in, 35°, away from the other HIVE, robot square to the field (sim 97.8%, RPM flattest there, 1.3 in room) | `SIDE_SPOT_IN`, `SIDE_SPOT_DEG` |
+| Side spot | 46 in, 35°, away from the other HIVE, robot square to the field (sim 97.6%, 3.6 in off the wall) | `SIDE_SPOT_IN`, `SIDE_SPOT_DEG` |
 | Whole-shot scale | 1.00 (only used by the old physics path) | `CellShot.RPM_SCALE` (saved as `rpmscale`) |
 | Stopper servo | **closed 0.16, open 0.0** | `MainTeleOp.GATE_BLOCK_POS / GATE_OPEN_POS` (saved as `gate c o` by Stopper Test) |
 | Stopper → intake wait | 1000 ms | `GATE_TRAVEL_MS`, `GATE_FIRST_MS` |

@@ -14,11 +14,13 @@ public class RedBottomGardenPaths implements GardenPaths {
     public final Pose pulloffthewall = poseFactory.of(58.96, 20, 90);
     private final Pose turntowardthegardenStart = poseFactory.of(58.96, 20, 90);
     public final Pose turntowardthegarden = poseFactory.of(36.96, 20, 180);
-    public final Pose intakegardenpollendriveintothecorner = poseFactory.of(9.5, 9.5, 180);
+    // Dec 13: 3 in off BOTH walls (mirror of blue's 129.5; was 9.5, 9.5 = 0.5 in). Never touch the wall.
+    public final Pose intakegardenpollendriveintothecorner = poseFactory.of(12, 12, 180);
     public final Pose backawayfromthewall = poseFactory.of(31.5, 20, 180);
     private final Pose backtotheshootingspotStart = poseFactory.of(31.5, 20, 180);
     public final Pose backtotheshootingspot = poseFactory.of(58.96, 26.5, 90);   // closer, robust shot (mirror of blue y 115)
-    public final Pose parkloadingzoneendnearertheHIVE = poseFactory.of(10, 90.5, 90);
+    // Dec 13: 3 in off the red wall (was x 10 = 1 in); still ~8 in inside the LOADING ZONE
+    public final Pose parkloadingzoneendnearertheHIVE = poseFactory.of(12, 90.5, 90);
     private final Pose parkControl1 = poseFactory.of(23.5, 31.5, 0);
     private final Pose parkControl2 = poseFactory.of(21.5, 69.5, 0);
 

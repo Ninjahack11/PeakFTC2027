@@ -16,7 +16,7 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
  *
  * SHOOTING = Match TeleOp's shooting (TrackingShooter via AutoShooter): Limelight + odometry tracking, turret on the
  * CELL the camera sees, "most room" RPM from the saved makes, same wheel control and feeding. From the TeleOp's tested
- * From TeleOp's SQUARE spot (TrackingShooter.sideSpot): 48 in from the ball exit, 35 deg to the side away from the
+ * From TeleOp's SQUARE spot (TrackingShooter.sideSpot): 46 in from the ball exit, 35 deg to the side away from the
  * other HIVE, robot square to the field (Dec 13).
  *
  * Our up-CELL starts with 3 NECTAR in it (manual 10.3.1); about 3 POLLEN more TIPS the HIVE. After a TIP the CELL
@@ -64,7 +64,7 @@ public abstract class GardenAuto extends LinearOpMode {
         TrackingShooter sh = gun.sh;
 
         final int startSigma = red ? BiobuzzField.RED_START_SIGMA : BiobuzzField.BLUE_START_SIGMA;
-        Pose spot = AutoShooter.shootSpot(red, startSigma);           // TeleOp's SQUARE spot: 48 in, 35 deg, away side
+        Pose spot = AutoShooter.shootSpot(red, startSigma);           // TeleOp's SQUARE spot: 46 in, 35 deg, away side
         Path pullOff = paths.pulloffthewall();                         // straight off the wall first (no sliding along it)
         Path toSpot = Paths.line(paths.pullOffPose(), spot).linear(paths.pullOffPose(), spot);
         Path toGarden = Paths.line(spot, paths.gardenTurnPose()).linear(spot, paths.gardenTurnPose());

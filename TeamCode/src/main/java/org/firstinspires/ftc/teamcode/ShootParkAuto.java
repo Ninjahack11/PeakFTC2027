@@ -15,7 +15,7 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
  *
  * This wall starts BEHIND our up-CELL. If the garden robot TIPS our HIVE, our up-CELL flips to THIS side and faces
  * this wall: then we can shoot from right here, with Match TeleOp's shooting (TrackingShooter: same tracking, aim,
- * RPM and feeding), from TeleOp's SQUARE spot (TrackingShooter.sideSpot: 48 in, 35 deg, away from the other HIVE).
+ * RPM and feeding), from TeleOp's SQUARE spot (TrackingShooter.sideSpot: 46 in, 35 deg, away from the other HIVE).
  *  1. Pull off the wall (LEAVE), turret looking at our HIVE (wheel idling)
  *  2. Watch for the TIP (our HIVE's tags, from their heights). Seen with SHOOT_MIN_LEFT_S (15 s) or more left:
  *     across the pull-off line, back to the side spot (avoids the FLOWER), shoot all 4, then straight to park.
@@ -55,7 +55,7 @@ public abstract class ShootParkAuto extends LinearOpMode {
         final int tippedSigma = -startSigma;                         // after a TIP our up CELL faces THIS wall
         Pose spot = AutoShooter.shootSpot(red, tippedSigma);
         Path pullOff = paths.pulloffthewall();
-        // Dec 13: TeleOp's side spot (48 in, 35 deg, away side). Straight there passes a FLOWER, so: across at the pull-off
+        // Dec 13: TeleOp's side spot (46 in, 35 deg, away side). Straight there passes a FLOWER, so: across at the pull-off
         // line first, then straight back to the spot. After the volley: straight to park (checked clear, FieldPlanner).
         Pose way = new Pose(spot.x(), paths.pullOffPose().y(), paths.pullOffPose().heading());
         Path toWay = Paths.line(paths.pullOffPose(), way).constant(way);

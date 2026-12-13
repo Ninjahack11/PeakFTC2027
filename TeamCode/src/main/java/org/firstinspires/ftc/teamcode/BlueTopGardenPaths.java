@@ -18,11 +18,14 @@ public class BlueTopGardenPaths implements GardenPaths {
     public final Pose pulloffthewall = poseFactory.of(82.54, 121.5, 270);
     private final Pose turntowardthegardenStart = poseFactory.of(82.54, 121.5, 270);
     public final Pose turntowardthegarden = poseFactory.of(104.54, 121.5, 360);
-    public final Pose intakegardenpollendriveintothecorner = poseFactory.of(132, 132, 360);
+    // Dec 13: 3 in off BOTH walls (was 132, 132 = 0.5 in: any path error touched them). Team rule: never touch the wall.
+    // If the garden balls stop being picked up, move this back toward the corner in 0.5 in steps.
+    public final Pose intakegardenpollendriveintothecorner = poseFactory.of(129.5, 129.5, 360);
     public final Pose backawayfromthewall = poseFactory.of(110, 121.5, 360);
     private final Pose backtotheshootingspotStart = poseFactory.of(110, 121.5, 360);
     public final Pose backtotheshootingspot = poseFactory.of(82.54, 115, 270);   // 6.5 in closer than the pull-off spot: robust shot
-    public final Pose parkloadingzoneendnearertheHIVE = poseFactory.of(131.5, 51, 270);
+    // Dec 13: 3 in off the blue wall (was x 131.5 = 1 in); still ~8 in inside the LOADING ZONE (x 130.5-141.5)
+    public final Pose parkloadingzoneendnearertheHIVE = poseFactory.of(129.5, 51, 270);
     private final Pose parkloadingzoneendnearertheHIVEControl1 = poseFactory.of(118, 110, 0);
     private final Pose parkloadingzoneendnearertheHIVEControl2 = poseFactory.of(120, 72, 0);
 
