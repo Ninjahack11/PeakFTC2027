@@ -413,8 +413,8 @@ class TrackingShooter {
                 catch (Exception e) { fitNote = "calibration fit failed (" + e.getMessage() + "): RPM from physics"; }
                 finally { fitBusy = false; }
             });
-        } else fitNote = TEST_MODEL ? "RPM: Dec 13 formula (x" + CellShot.RPM_SCALE + ", op L1 + D-pad up/down)" : "RPM from physics (no make3 saved yet): when a ball goes in, operator CROSS calibrates";
-        fitNote = migrateNote + fitNote;
+        } else fitNote = migrateNote + (TEST_MODEL ? "RPM: Dec 13 formula (x" + CellShot.RPM_SCALE + ", op L1 + D-pad up/down)"
+                : "RPM from physics (no make3 saved yet): when a ball goes in, operator CROSS calibrates");
         return makes.size();
     }
 
