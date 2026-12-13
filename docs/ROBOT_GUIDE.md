@@ -37,12 +37,12 @@ All code is in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode/`.
 | Button | Does |
 |---|---|
 | Left stick / right stick X | Drive (field-centric: up = away from you) / turn |
-| **R2 (hold)** | **Shoot from where you are.** Wheel spins to the target RPM → stopper opens (only once at speed; controller buzzes while it isn't) → 1 s wait → intake full power until you let go |
-| L2 (press) | Intake on/off (collect, stopper closed) |
+| **R2 (hold)** | **Shoot from where you are.** Wheel at the target RPM → stopper opens (only once within ±25 RPM; long buzz while it isn't) → 1 s wait → intake full power until you let go. A ball is held (short blips) while the turret is more than 2° off the cell, or you move faster than 15 in/s / turn faster than 60°/s. Moving slower than that is fine: it aims and sets the RPM for the moving shot (shoot on the move). Closer than 37 in the screen says TOO CLOSE |
+| L2 (hold) | Intake on while held (collect, stopper closed) |
 | R1 (hold) | Intake REVERSE (clear a jam), beats everything |
 | L1 (press) | Stopper override: toggles forced OPEN / forced CLOSED, beats everything |
 | CROSS | Clears stop + stopper override |
-| SQUARE (hold) | Auto-drive to the nearer favorite shooting spot (40 in, ±20°) |
+| SQUARE (hold) | Auto-drive to THE SIDE SPOT: 45 in from the cell, 30° to the side, on the side AWAY from the other alliance's HIVE, robot square to the field (turret aims). Same spot the autos shoot from |
 | TRIANGLE (hold) | Auto-park in our LOADING ZONE (rumbles at 0:20 left) |
 | SHARE | "Robot is facing away from me now": resets field-centric forward |
 | D-pad left/right (INIT) | Pick the start spot (auto spots or UNKNOWN) |
@@ -60,40 +60,45 @@ All code is in `TeamCode/src/main/java/org/firstinspires/ftc/teamcode/`.
 | OPTIONS | Auto-aim on/off |
 | SQUARE / CIRCLE | Turn turret by hand |
 | R1 (hold) | Intake reverse |
+| **LEFT STICK press** | **Shot tracker** on/off (works on a Logitech pad). While on: A in, X short, Y long, B rim, D-pad left/right missed left/right, D-pad down undo, one press per ball; the screen shows only the table. Each row uses that ball's own numbers (wheel speed just before it). Saved to `shot_track.txt` |
 
 ## Autos
 
-- **Garden autos (Blue Top Garden / Red Bottom Garden):** drive to the shooting spot (40 in straight in) → shoot 3 → watch for a HIVE tip → shoot the 4th → collect garden balls (kept for TeleOp) → park. Bails to park at 24 s.
-  - Shoot spot (Pedro): Blue (83.5, 131.74, −90°), Red (58.0, 9.76, 90°).
-- **Partner autos (Blue Bottom / Red Top):** pull off the wall → watch for a tip. Tipped with ≥15 s left: drive to the shot (39 in, −5° side), shoot 4, back out, park. Under 15 s or no tip: park. Bails at 24 s.
-  - Shoot spot (Pedro): Blue (79.71, 10.93, 85°), Red (61.79, 130.57, −95°).
+- All 4 autos shoot from **the side spot** (`TrackingShooter.sideSpot`, same as TeleOp SQUARE): 45 in from the cell, 30° to the side away from the other alliance's HIVE, robot square to the field. Every drive to / from it was checked clear of walls, HIVE and flowers (`FieldPlanner`).
+- **Garden autos (Blue Top Garden / Red Bottom Garden):** pull straight off the wall → drive to the side spot → shoot 3 → watch for a HIVE tip → shoot the 4th → collect garden balls (kept for TeleOp) → park. Bails to park at 24 s.
+  - Shoot spot (Pedro): Blue (107.55, 130.35, −90°), Red (33.95, 11.15, 90°).
+- **Partner autos (Blue Bottom / Red Top):** pull off the wall → watch for a tip. Tipped with ≥15 s left: drive across the pull-off line, then back to the side spot (the direct line clips a FLOWER), shoot 4, straight to park. Under 15 s or no tip: park. Bails at 24 s.
+  - Shoot spot (Pedro): Blue (107.55, 11.15, 90°), Red (33.95, 130.35, −90°). Only ~0.8 in clear of the flower beyond the safety margin: watch it the first time.
 - **Park** = only partly in the LOADING ZONE (~23 × 11 in), so partners have room. Park poses: Blue Bottom (126.5, 19.5, 90°), Red Top (15, 122, 270°), about 5 in over the line.
 - Start poses (Pedro): Blue Top Garden (82.54, 132.5, 270°), Blue Bottom (82.54, 9, 90°), Red Bottom Garden (58.96, 9, 90°), Red Top (58.96, 132.5, 270°).
 
-## Current values (Dec 12)
+## Current values (Dec 13)
 
 | What | Value | Where |
 |---|---|---|
-| **Shooter RPM** | **Fixed 1760 for every shot** (TeleOp + autos); RPM calculation ignored | `TrackingShooter.FIXED_RPM` (set `Double.NaN` to use the formula) |
-| RPM formula (when not fixed) | `RPM = 898 + 8.98·d + 9837/(d − 26.5) − 0.74·(side/10)² − 125` (d = in to the CELL mouth, side in °), for d ≥ 39 in; simulator under 39 in | `CellShot.rpmFormula`, `RPM_OFFSET = -125` |
-| RPM formula examples (−125 included) | 40 in 1861, 45 in 1709, 50 in 1641, 60 in 1605, 70 in 1628, 80 in 1675, 90 in 1736 | |
-| Whole-shot scale | 1.00 | `CellShot.RPM_SCALE` (saved as `rpmscale`) |
+| **Shooter RPM** | **`RPM = 1090 + 9.11·d + 5117/(d − 25) − 7.8·(side/30)²`** (d = in from the ball exit to the cell mouth, side in °). 36 in 1883, 40 in 1796, 45 in 1756 (30°: 1748), lowest at 48.7 in, 55 in 1762, 62 in 1793, 70 in 1842. No distance known: 1790 | `TrackingShooter.testModelRpm`, `FIT_*` |
+| How the RPM was found | Ball-flight physics calibrated to the 34 tracked balls (Dec 13) over launch angle, exit height, drag, backspin and RPM per m/s; best RPM per spot averaged over all models that fit | see WORK_LOG Dec 13 |
+| Best place to shoot | 40–52 in, up to ~40° to the side (sim 92–99% in). Under 37 in: TOO CLOSE | `TOO_CLOSE_IN` |
+| Turret aim | cell mouth centre (odometry + every tag the Limelight sees), leaning toward the cell's NEAR side by `2°·sin(180°·side/60°)` from 44 in out (0 head-on, 2° at 30°) | `AIM_NEAR_DEG`, `nearAimDeg` |
+| Shoot on the move | aim + RPM for the mouth minus shooter velocity × flight time (0.0092·d − 0.02 s); 2 in/s dead band | `SOTM`, `flightTimeS` |
+| Feed checks | ±25 RPM, turret within 2°, ≤15 in/s and ≤60°/s (L1 override skips them) | `SHOOT_RPM_TOL`, `FEED_AIM_DEG`, `SOTM_MAX_IN_S`, `FEED_MAX_TURN_DEG_S` |
+| Shot counter | wheel dips 40 ticks/s (86 RPM) below target = a ball | `SHOT_DIP_TPS_TS` |
+| Side spot | 45 in, 30°, away from the other HIVE, robot square to the field | `SIDE_SPOT_IN`, `SIDE_SPOT_DEG` |
+| Whole-shot scale | 1.00 (only used by the old physics path) | `CellShot.RPM_SCALE` (saved as `rpmscale`) |
 | Stopper servo | **closed 0.16, open 0.0** | `MainTeleOp.GATE_BLOCK_POS / GATE_OPEN_POS` (saved as `gate c o` by Stopper Test) |
 | Stopper → intake wait | 1000 ms | `GATE_TRAVEL_MS`, `GATE_FIRST_MS` |
-| Stopper opens when | wheel within max(feed window, 60) RPM of target; never opens otherwise (driver buzz) | `TrackingShooter.act` |
 | Feed power | 1.0 (full) | `FEED_POWER` |
 | Wheel PIDF | kP 0.003, kI 0.003 (+ saved `pid` line from Shooter Tune) | `FlywheelControl` |
-| Launch angle / exit height | 55° / 15 in | `ShotModel.LAUNCH_ANGLE_DEG`, `TrackingShooter.EXIT_HEIGHT_IN` |
-| Wheel grip estimate | NO_SLIP 0.72 | `ShotModel.NO_SLIP` |
+| Idle near the CELL | wheel AT the shot RPM inside 75 in (no spin-up when R2 is pressed), off past 95 in | `IDLE_RPM_FRACTION = 1.0`, `SPIN_UP/DOWN_RANGE_IN` |
 | Max RPM | 2900 | `ShotModel.MAX_RPM` |
-| Shooter encoder | 28 ticks/rev, 1:1 | `MainTeleOp.TICKS_PER_REV` |
+| Shooter encoder | 28 ticks/rev, 1:1 (the hub reads speed in 20 ticks/s = 43 RPM steps) | `MainTeleOp.TICKS_PER_REV` |
 | Turret | 312 RPM motor (537.7 ticks/rev), 120:24 gearing | `MainTeleOp` |
-| Favorite TeleOp spot | 40 in, ±20° side | `FAV_DIST_IN`, `FAV_SIDE_DEG` |
-| Idle near the CELL | wheel at 60% of target inside 75 in, off past 95 in | `IDLE_RPM_FRACTION`, `SPIN_UP/DOWN_RANGE_IN` |
 | Battery | scales down below 10.0 V, critical 9.0 V | `LOW_V`, `CRIT_V` |
 | Limelight | pipeline 0, tag size 82.55 mm, no ID filter | Limelight web UI |
 
-Saved-on-robot settings live in `peak_shooter.txt` (robot settings folder): `pid`, `make3` (calibration shots), `angle`, `aimtrim`, `tagorder`, `gate`, `rpmscale`. RPM Test logs to `rpm_test.txt`.
+Saved-on-robot settings live in `peak_shooter.txt` (robot settings folder, `/sdcard/FIRST/settings/`): `pid`, `make3` (calibration shots), `angle`, `aimtrim`, `tagorder`, `gate`, `rpmscale`. RPM Test logs to `rpm_test.txt`. The shot tracker writes `shot_track.txt`. **Every ball the shooter sees leave** (TeleOp and autos) is logged to `shot_log.csv`: distance, side, target RPM, wheel RPM just before it, lowest RPM in its dip, battery, turret aim error, robot speed. Pull it with Android Studio's Device Explorer after a practice to tune with real data.
+
+If the turret leans off on its own, check the saved `aimtrim` (CALIBRATION line on the screen): one saved for the old far-edge aim now pushes every shot sideways. Operator D-pad left/right back to 0.
 
 ## Building / installing
 
@@ -104,6 +109,6 @@ Saved-on-robot settings live in `peak_shooter.txt` (robot settings folder): `pid
 ## Pre-match checklist
 
 - Shooter **encoder plugged in** (unplugged = wheel reads 0 → huge overshoot, or the stopper never opens and the controller buzzes).
-- Hold R2: stopper opens at speed, intake starts 1 s later. L1 forces it if needed.
+- Hold R2: stopper opens at speed, intake starts 1 s later (short blips = waiting for the turret or for you to slow down). L1 forces it if needed.
 - Match RED: stick up drives away from you. If it's sideways, pick the right START SPOT in INIT or press SHARE facing away.
 - Turret centered at INIT (unless coming from auto).

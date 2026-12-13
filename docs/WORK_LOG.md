@@ -1,4 +1,4 @@
-# Work log: PEAK FTC code sessions with Claude (Nov 30 – Dec 12, 2026)
+# Work log: PEAK FTC code sessions with Claude (Nov 30 – Dec 13, 2026)
 
 Summaries of every robot-code session, what went wrong, what worked, and what's still open. Values are in [ROBOT_GUIDE.md](ROBOT_GUIDE.md); full conversations (robot parts only) are in [sessions/](sessions/).
 
@@ -36,6 +36,15 @@ Summaries of every robot-code session, what went wrong, what worked, and what's 
 10. Driver **R1 = intake reverse**; **Match RED** field-centric flipped 180° then flipped back (the flip drove wrong).
 11. Pushed as commit `3c92892`.
 
+### Dec 13: distance RPM, shot tracker, side spot, shoot on the move
+1. Fixed 1760 replaced by a distance-based RPM; head-on 1825 → RPM Test showed **1840 head-on / 1800 angled, all in**, with the wheel held at the shot RPM (no spin-up on R2: `IDLE_RPM_FRACTION 1.0`).
+2. **Shot tracker** on the operator pad (Logitech: left stick press): 34 balls logged with distance / side / RPM / result, plus 2 videos. Fit: `1602 + 2600/(d − 26.5)` (29/31 non-rim balls; the 2 misses contradict each other). Checkpoint pushed as `1985e94`.
+3. **Aim:** simulation showed the far-tag aim (+ the left +10%) landed only 51–86% from the side (the rim-outs in the test) → turret aims at the mouth centre. L2 intake = hold.
+4. **Side spot** for SQUARE and all 4 autos: 45 in, 30°, away from the other HIVE, robot **square to the field** (turned toward the cell, its corner hits the wall at 42 in; the team noticed the extra inch helps).
+5. **Second pass (same day):** the 1st fit kept falling past 46 in (to 1602), which the physics says is wrong. Calibrated the ball-flight physics to all 34 balls over launch angle, exit height, drag, backspin and RPM per m/s (Bayes; the 62 in volley counted half, it may have been a sideways miss) → **`RPM = 1090 + 9.11·d + 5117/(d − 25) − 7.8·(side/30)²`**: same at 36–45 in, rises past 49 in. An ensemble of 60 of those models: formula is the best RPM (±20 RPM still 92–96%), best spots 40–52 in, aim errors toward the cell's FAR side cost far more than toward its near side → aim leans 2° to the near side at 30° (95 → 98%).
+6. **Shoot on the move** (3D ball flight, robot moving): 15 in/s sideways 35% → 98%, toward the HIVE 71% → 89%. Feeding now also waits for the turret (2°) and for ≤15 in/s / ≤60°/s; shot counter 60 → 40 ticks/s (2nd-ball dips were being missed); every ball logged to `shot_log.csv`; tracker rows use each ball's own wheel speed.
+7. **Digital twin:** the real `TrackingShooter` run against simulated hardware (flywheel matching the RPM Test dips, turret, stopper, intake, balls flown in 3D): 100% in still / strafing 10–15 in/s / turning / turret starting 60° off / one-at-a-time, also with a slower wheel, 200–260 RPM dips and a 11.6 V battery. Found and fixed nothing broken in the code; the 2 "failures" were the test driving into the HIVE and turning the cell out of turret range (code correctly held the balls).
+
 ## What went wrong (and the lesson)
 
 | Problem | Cause | Fix / lesson |
@@ -50,6 +59,9 @@ Summaries of every robot-code session, what went wrong, what worked, and what's 
 | RPM guesses | Wheel grip (NO_SLIP) is an estimate (0.9 → 0.585 → 0.72) | Calibrate with real shots (RPM Test / CROSS saves), or use a fixed RPM that works |
 | Formula past 20° to the side | Solver picks aim + speed together there; formula changes only speed | Formula lower hit rate at far angled spots (sim) |
 | Red field-centric | 180° flip made it wrong | Usually the start heading: pick the START SPOT in INIT or press SHARE |
+| Rim-outs from the side | Far-tag aim (+10% left) pointed too steep | Aim at the mouth centre, lean slightly to the NEAR side |
+| A curve fitted to a few spots extrapolated badly | `A + C/(d − d0)` flattens to a constant far out | Calibrate the physics to the data instead; test the extremes |
+| Brown-outs (min 8.7–9.5 V, "Expansion Hub 2 stopped responding") | Shooter + intake + drive current on a tired battery / loose hub cable | Fresh battery, check the hub-to-hub cable |
 
 ## What worked
 
@@ -63,6 +75,7 @@ Summaries of every robot-code session, what went wrong, what worked, and what's 
 
 - Field-test the 4 autos end to end (spots, tip detection, parks).
 - Re-test Match RED field-centric with the right START SPOT.
-- If the fixed 1760 misses at some distances, use **RPM Test** to log real makes and refit the formula.
+- Robot-test the Dec 13 shooting: side spot volleys with the tracker on, then pull `shot_log.csv` + `shot_track.txt` and refit (the formula is fitted at 34–62 in; 62–80 in needs data).
+- Watch the partner autos' side spot next to the FLOWER (~0.8 in beyond the margin).
 - `PositionLockController.java` is unused; team to decide whether to delete.
 - `PathTest` still uses an older Blue Top Garden shoot pose (y 115).

@@ -66,22 +66,40 @@ class TrackingShooter {
      *  formula by HEAD_ON_FADE_DEG to the side. */
     static final double STRAIGHT_RPM = 1825;
     /**
-     * SHOT TRACKER FIT (Dec 13, 34 balls, tags 38-41, Match TeleOp tracker + 2 videos):
-     *     RPM(d) = FIT_A + FIT_C / (d - 26.5)        d = inches from the shooter exit to our up CELL's mouth
-     *            = 1602 + 2600 / (d - 26.5)          36 in 1876 | 38 in 1828 | 42 in 1770 | 45 in 1743 | 62 in 1675
-     * Maximum-likelihood fit: every ball scored IN / SHORT / LONG against a +-70 RPM "goes in" window (the physics
-     * window size) with 25 RPM per-ball speed error. 29/31 non-rim balls predicted right; the 2 misses are
-     * contradictions in the data itself (35 in: 1838 short but 1830 in; 43 in +34 deg: 1806 long AND in), so no
-     * distance-only equation can do better. Side angle not used: it moved with distance in the test, and the physics
-     * says it changes the RPM by < 10 up to 35 deg. Measured 34-62 in: below 32 in the RPM is held at the 32 in value;
-     * past 62 in it is an extrapolation (test 60-80 in next). No distance seen: 1820 (the middle of the makes).
+     * RPM (Dec 13, 2nd pass). The CellShot ball flight, calibrated to the 34 tracker balls by Bayes over everything we
+     * don't know exactly: launch angle 53-67 deg, ball exit height 14-19 in, drag (Cd 0.35-0.55), backspin 0-0.35 and
+     * RPM per m/s of ball speed. The 62 in volley (old far-edge aim, -54 deg) counts half: it may have been a sideways
+     * miss. For every spot: the RPM that lands the most balls over all those models (posterior-weighted), then fitted:
+     *     RPM(d, side) = 1090 + 9.11 d + 5117 / (d - 25) - 7.8 (side / 30)^2      d = in from the ball exit to the mouth
+     * (3 RPM rms from the table, never outside its 90% band.) 36 in 1883 | 40 in 1796 | 45 in 1756 (30 deg: 1748, the
+     * side spot) | lowest at 48.7 in (a distance error there changes nothing) | 55 in 1762 | 62 in 1793 | 70 in 1842.
+     * Same as the 1st fit at 36-45 in; past 46 in it RISES like the physics says (the 1st fit kept falling to 1602).
+     * Most room: 40-52 in, 92-94% in even counting the model uncertainty (98-99% for each model on its own).
      */
-    static final boolean TEST_MODEL = true;   // true = the fit below; false = the older physics formula path
-    static final double FIT_A = 1602, FIT_C = 2600, FIT_MIN_IN = 32, NO_DISTANCE_RPM = 1820;
-    static double testModelRpm(double dIn) {
+    static final boolean TEST_MODEL = true;   // true = this formula; false = the older physics formula path
+    static final double FIT_A = 1090, FIT_B = 9.11, FIT_C = 5117, FIT_D0 = 25, FIT_SIDE = 7.8, FIT_MIN_IN = 32, NO_DISTANCE_RPM = 1790;
+    static double testModelRpm(double dIn, double sideDeg) {
         if (Double.isNaN(dIn)) return NO_DISTANCE_RPM;
-        return FIT_A + FIT_C / (Math.max(FIT_MIN_IN, dIn) - 26.5);
+        double d = Math.max(FIT_MIN_IN, dIn), q = Double.isNaN(sideDeg) ? 0 : Math.min(Math.abs(sideDeg), 60) / 30;
+        return FIT_A + FIT_B * d + FIT_C / (d - FIT_D0) - FIT_SIDE * q * q;
     }
+    /**
+     * SHOOT ON THE MOVE (Dec 13, 3D ball-flight sim at the side spot, 1.5 in position + 1 in/s velocity noise): the ball
+     * keeps the robot's speed, so the aim and the RPM are for the VIRTUAL mouth = mouth - shooter velocity x flight time.
+     * Moving 15 in/s: sideways 35% -> 98% in, toward the HIVE 71% -> 89%, away 99% either way; standing still: no change
+     * (2 in/s dead band). Velocity = odometry, field frame, smoothed. Feeding pauses above SOTM_MAX_IN_S / FEED_MAX_TURN.
+     */
+    static final boolean SOTM = true;
+    static final double SOTM_DEADBAND_IN_S = 2, SOTM_MAX_IN_S = 15, VEL_FILTER = 0.35, FEED_MAX_TURN_DEG_S = 60;
+    /** Ball flight time (s) to the mouth, from the calibrated physics (0.27 s at 34 in ... 0.61 s at 70 in, +-0.02). */
+    static double flightTimeS(double dIn) { return Math.max(0.2, 0.0092 * dIn - 0.02); }
+    /** A ball leaving = the wheel this far below target (ticks/s; 40 = 86 RPM). Was MainTeleOp's 60 (129 RPM): the RPM
+     *  Test showed 2nd balls dipping only ~85-130 RPM, so some balls weren't counted (auto pushes ran on, volleys ran long).
+     *  Digital twin (the real code on simulated hardware, ~280 balls each): 45 missed 7, 40 missed 3, 35 counted 6 that
+     *  weren't there (target changes while driving). 0 false counts at 40 holding R2 with no balls. */
+    static final double SHOT_DIP_TPS_TS = 40;
+    /** Closer than this (in) the sim lands < 85% of balls from any angle: TeleOp says so (R2 still shoots, team rule). */
+    static final double TOO_CLOSE_IN = 37;
     /** LEFT SIDE: the turret aims too sharp from the left of a HIVE -> add this fraction of the turret angle to the LEFT.
      *  "Left" = left of the HIVE as you face it, more than LEFT_SIDE_MIN_DEG off centre. LEFT_SIDE_SIGN -1 flips sides. */
     static final double LEFT_AIM_FRACTION = 0.0,   // Dec 13 aim sim: OFF (was 0.10)
@@ -100,6 +118,20 @@ class TrackingShooter {
      * simulator's speed, not the real one). Operator D-pad left/right still trims (saved).
      */
     static final boolean USE_SIM_AIM_OFFSET = false;
+    /**
+     * NEAR-SIDE AIM (Dec 13, 2nd pass: ensemble of 60 physics models drawn from the calibration, turret noise 1.5 deg).
+     * From the side, an aim error toward the CELL's FAR side costs far more than one toward its NEAR side (45 in, 30 deg:
+     * 3 deg far = 85% in, 3 deg near = 98%), so the aim leans a little toward the near side:
+     *     AIM_NEAR_DEG x sin(180 deg x side / 60 deg)     0 head-on, 2 deg at 30 deg, 1 deg at 10 / 50 deg
+     * faded in from 38 to 44 in (closer, it doesn't help). Inside the best band at every tested spot; side spot 95% -> 98%.
+     */
+    static final double AIM_NEAR_DEG = 2.0;
+    /** Near-side lean in deg (+ = left, like the turret), for a shot at dIn / sideDeg (CellShot side sign). */
+    static double nearAimDeg(double dIn, double sideDeg) {
+        if (Double.isNaN(dIn) || Double.isNaN(sideDeg)) return 0;
+        double fade = Math.max(0, Math.min(1, (dIn - 38) / 6));
+        return -Math.signum(sideDeg) * AIM_NEAR_DEG * Math.sin(Math.PI * Math.min(Math.abs(sideDeg), 60) / 60) * fade;
+    }
     // FAR-EDGE AIM: from the side, aim at the CELL's far outer tag (e.g. 44/45 from the top-right corner, not 43): the
     // most room. Field geometry (not camera steering): the aim point moves EDGE_SHIFT_IN along the CELL toward its far
     // edge, fading in from EDGE_START_DEG to EDGE_FULL_DEG to the side. EDGE_AIM_FRACTION 1 = on the outer tag.
@@ -113,7 +145,7 @@ class TrackingShooter {
     // to the field model; a view farther than MOUTH_MAX_OFF_IN from the model is ignored (wrong tags / wrong order).
     static final double MOUTH_HOLD_MS = 1500, MOUTH_FADE_MS = 4000, MOUTH_MAX_OFF_IN = 120, MOUTH_FILTER = 0.7;
     static final double FEED_MAX_WAIT_MS = 800;       // never wait longer than this between balls
-    static final double FEED_STILL_IN_S = 8, FEED_AIM_DEG = 3;   // looser "still" / "aimed" checks for feeding
+    static final double FEED_STILL_IN_S = 8, FEED_AIM_DEG = 2;   // feeding: turret within 2 deg of its aim (sim: with the near lean, +-2 deg keeps 96%+)
     // Local search: aimed where our CELL should be but no tag seen for LOST_MS -> look around that spot.
     static final double LOST_MS = 700, LOCAL_DWELL_MS = 350;
     static final double[] LOCAL_SEARCH_DEG = {0, 12, -12, 24, -24, 36, -36};
@@ -213,6 +245,26 @@ class TrackingShooter {
     String feedNote = "";
     boolean waitingForSpeed = false;                 // R2 held but the wheel isn't at the target RPM: stopper kept shut
     int shots = 0;                                   // balls seen leaving (wheel dips while the stopper is open)
+    /** One row per ball seen leaving: {time ms, dist in, side deg, target RPM, wheel RPM just before it, lowest RPM in its
+     *  dip, battery V, turret aim error deg, shooter speed in/s}. Also appended to shot_log.csv on the hub. */
+    final List<double[]> shotRecords = new ArrayList<>();
+    /** How many balls have ever been logged (shotRecords keeps the last 300). */
+    int shotsLogged = 0;
+    /** The ball logged as number absIdx (0 = first ever), or null if it's no longer kept. */
+    double[] shotRecord(int absIdx) {
+        int i = absIdx - (shotsLogged - shotRecords.size());
+        return i >= 0 && i < shotRecords.size() ? shotRecords.get(i) : null;
+    }
+    private final double[] rpmHist = new double[4];
+    private int rpmHistN = 0;
+    private double[] dipRec = null;
+    // shooter (turret pivot) velocity in the FIELD frame (in/s, smoothed), and the SOTM aim point + its distance/side
+    double velX = 0, velY = 0, shooterSpeed = 0;
+    double sotmX = 0, sotmY = 0;
+    double[] sotmGeo = null;
+    private double velOx = Double.NaN, velOy = 0;
+    /** Shooting, at speed, stopper open, but the ball is held: turret not on the cell or the robot moving too fast. */
+    boolean waitingForAim = false;
     double lastShotMs = -1e9;
     private boolean pushing = false;                 // one-at-a-time feeding: a push in progress
     private int shotsAtPush = 0;
@@ -453,6 +505,17 @@ class TrackingShooter {
         readTags(turretDeg, turretRate, odoOk, now);
         if (loc.wSign != 0 && loc.wSign != savedTagOrder) { savedTagOrder = loc.wSign; saveLine("tagorder " + savedTagOrder, "tagorder"); }
         fp = loc.pose();
+        // shooter velocity in the FIELD frame: odometry differences, turned by the odometry -> field correction, plus the
+        // turret pivot swinging with the robot's turn (it sits TURRET_X_MM in front of the centre). For SOTM.
+        if (odoOk && !odoReset && !Double.isNaN(velOx) && dt > 1e-3 && dt < 0.25) {
+            double vxo = (ox - velOx) / dt, vyo = (oy - velOy) / dt, c = Math.cos(loc.dTh), s = Math.sin(loc.dTh);
+            double vfx = c * vxo - s * vyo, vfy = s * vxo + c * vyo, wz = Math.toRadians(rateDegS);
+            double rx = (TURRET_X_MM * Math.cos(fp[2]) - TURRET_Y_MM * Math.sin(fp[2])) / IN, ry = (TURRET_X_MM * Math.sin(fp[2]) + TURRET_Y_MM * Math.cos(fp[2])) / IN;
+            vfx -= wz * ry; vfy += wz * rx;
+            velX += VEL_FILTER * (vfx - velX); velY += VEL_FILTER * (vfy - velY);
+        } else if (!odoOk || odoReset) { velX = 0; velY = 0; }
+        if (odoOk) { velOx = ox; velOy = oy; }
+        shooterSpeed = Math.hypot(velX, velY);
         sigma = loc.sigma(red);                     // our up CELL (tag heights: follows the HIVE when it tips)
         if (sigma != lastSigma) {
             // our up CELL changed (HIVE tipped, or we found it already tipped): the shot and the camera's view were for
@@ -495,6 +558,18 @@ class TrackingShooter {
         // the shooter spins up by itself near our up cell (TeleOp)
         if (geo == null || geo[0] > SPIN_DOWN_RANGE_IN) near = false;
         else if (geo[0] < SPIN_UP_RANGE_IN) near = true;
+        // SHOOT ON THE MOVE: aim (and pick the RPM) for where the mouth will be relative to a ball that keeps our velocity
+        sotmX = mX; sotmY = mY; sotmGeo = geo;
+        if (SOTM && geo != null && !podFault && shooterSpeed > SOTM_DEADBAND_IN_S) {
+            double f = (shooterSpeed - SOTM_DEADBAND_IN_S) / shooterSpeed, ux = velX * f, uy = velY * f, d = geo[0];
+            for (int i = 0; i < 3; i++) {
+                double t = flightTimeS(d), vx = mX - ux * t, vy = mY - uy * t;
+                double toV = Math.hypot(vx - exX, vy - exY), e2 = toV > 1 ? ShotModel.EXIT_FWD_OF_PIVOT_IN / toV : 0;
+                double[] g = BiobuzzField.shotGeometry(sigma, vx, vy, exX + e2 * (vx - exX), exY + e2 * (vy - exY));
+                if (g == null) break;
+                sotmX = vx; sotmY = vy; sotmGeo = g; d = g[0];
+            }
+        }
     }
 
     /** Turret auto-aim (TeleOp operator OPTIONS). Turned off by itself if the turret encoder zero is lost. */
@@ -587,7 +662,7 @@ class TrackingShooter {
             // the formula covers every spot 39+ in out, even where the simulator finds no clean shot (team, Dec 12)
             double fAt = geo != null ? shot.formulaRpmAt(geo[0], geo[1]) : Double.NaN;
             double base = reachable ? shot.rpm(w) : !Double.isNaN(fAt) ? fAt : targetRpm > 0 ? targetRpm - trim : outtakeRpm;
-            if (TEST_MODEL) base = testModelRpm(geo != null ? geo[0] : Double.NaN);   // shot tracker fit (Dec 13)
+            if (TEST_MODEL) base = testModelRpm(sotmGeo != null ? sotmGeo[0] : Double.NaN, sotmGeo != null ? sotmGeo[1] : Double.NaN);   // Dec 13 fit, for the (moving) shot
             else if (!Double.isNaN(FIXED_RPM)) base = FIXED_RPM;   // fixed RPM: the calculation is ignored
             else if (geo != null) {
                 double w0 = Math.max(0, 1 - Math.abs(geo[1]) / HEAD_ON_FADE_DEG);
@@ -631,12 +706,14 @@ class TrackingShooter {
             // off to the side. The CELL runs along field x, so "far" = the x direction away from the robot.
             double sideDeg = geo != null ? Math.abs(geo[1]) : 0;
             edgeFrac = EDGE_AIM_FRACTION * Math.max(0, Math.min(1, (sideDeg - EDGE_START_DEG) / (EDGE_FULL_DEG - EDGE_START_DEG)));
-            double aimX = mX - Math.signum(exX - mX) * EDGE_SHIFT_IN * edgeFrac, aimY = mY;
+            double bX = sotmX, bY = sotmY;                // the mouth, moved for our motion (SOTM; = the mouth when still)
+            double aimX = bX - Math.signum(exX - bX) * EDGE_SHIFT_IN * edgeFrac, aimY = bY;
             double edgeDeg = Math.toDegrees(BiobuzzField.wrap(Math.atan2(aimY - exY, aimX - exX) - Math.atan2(mY - exY, mX - exX)));
             double realTarget = (camOnly
                     ? visTargetDeg - Math.toDegrees(BiobuzzField.wrap(odoHeading - visHeadOdo)) + edgeDeg   // camera + gyro
                     : Math.toDegrees(BiobuzzField.wrap(Math.atan2(aimY - exY, aimX - exX) - fp[2])))
-                    + (USE_SIM_AIM_OFFSET && w != null ? w.aimMid() : 0) + aimTrim;   // operator D-pad left/right trims this (saved)
+                    + (USE_SIM_AIM_OFFSET && w != null ? w.aimMid() : 0) + aimTrim   // operator D-pad left/right trims this (saved)
+                    + (sotmGeo != null ? nearAimDeg(sotmGeo[0], sotmGeo[1]) : 0);  // lean to the CELL's near side (sim)
             // LEFT SIDE: aiming too sharp from there -> add 10% of the turret angle toward the left (+)
             // (shotGeometry side > 0 = robot to the RIGHT of the CELL as you face it, so left = side < 0)
             leftSide = geo != null && LEFT_SIDE_SIGN * geo[1] < -LEFT_SIDE_MIN_DEG;
@@ -700,14 +777,20 @@ class TrackingShooter {
         ready = steady.milliseconds() > 150 && aimed && (reachable || !loc.posKnown);
 
         // ================= STOPPER + INTAKE =================
-        boolean still = !odoOk || (driveSpeed < FEED_STILL_IN_S && Math.abs(rate) < MAX_SPIN_DEG_S);
+        // FEED CHECKS (Dec 13): a ball goes only with the turret ON the cell and the robot not moving faster than SOTM can make
+        // up for (sim at 45 in: 3 deg off = 2.4 in sideways; 20 in/s toward the HIVE = 82% in). Driver L1 skips them.
+        boolean blindAim = !autoAim || !loc.posKnown || !Double.isNaN(c.manualTurret) || !Double.isNaN(c.holdTurretDeg);
+        boolean aimOkFeed = blindAim || Math.abs(aimErr) <= FEED_AIM_DEG;
+        boolean moveOkFeed = !odoOk || ((SOTM ? shooterSpeed <= SOTM_MAX_IN_S : driveSpeed < FEED_STILL_IN_S)
+                && Math.abs(rate) <= (SOTM ? FEED_MAX_TURN_DEG_S : MAX_SPIN_DEG_S));
+        boolean still = moveOkFeed;
         // No range / distance checks for now (team, Dec 13): R2 or an auto volley = shoot from wherever the robot is.
         shotOk = true;
         boolean nearSpeed = wheelOn && Math.abs(targetRpm - rpmFilt) <= SHOOT_RPM_TOL;   // +-25 RPM, nothing looser
         // STOPPER: shooting (R2 held / auto volley) -> the stopper opens ONLY once the wheel is at the target RPM (within
         // max(feedOk, 60)), then is told OPEN every loop until shooting stops (R2 let go). Never at speed = never opens
         // (team, Dec 12: no more "open anyway after 1.5 s"); TeleOp buzzes the driver while it waits (waitingForSpeed).
-        if (!shooting) { shootHeldFor.reset(); pushing = false; }
+        if (!shooting) { shootHeldFor.reset(); pushing = false; waitingForAim = false; }
         if (!shooting || c.reverse) gateArmed = false;
         else if (nearSpeed) gateArmed = true;
         waitingForSpeed = shooting && !c.reverse && !gateArmed && c.gateOverride == 0;
@@ -722,21 +805,30 @@ class TrackingShooter {
         else if (shooting) {
             // STOPPER OPEN = intake at FULL power the whole time (team, Dec 13), after GATE_TRAVEL_MS for the servo to
             // move out of the way. (Was: pushed only while the wheel was in the hit window, after 600 ms: too timid.)
-            boolean go = gateArmed && gateOpenFor.milliseconds() > GATE_TRAVEL_MS && nearSpeed;   // pause outside +-25
+            boolean checksOk = c.gateOverride > 0 || (aimOkFeed && moveOkFeed);
+            boolean go = gateArmed && gateOpenFor.milliseconds() > GATE_TRAVEL_MS && nearSpeed && checksOk;   // pause outside +-25 / off aim / moving
             if (!c.fullFeed) {
                 // ONE AT A TIME (auto volleys that must stop after N balls). A push STARTS when the wheel is in the hit
                 // window (or after FEED_MAX_WAIT_MS), then runs without stopping until that ball is seen leaving (wheel
                 // dip) or PUSH_MAX_MS, then waits for the wheel again. (Was: on only in the loops the speed was in the
                 // window -> the speed reading wobbling across the edge flicked the intake on/off = jitter, Dec 13.)
-                boolean inWindow = nearSpeed && still && (!autoAim || !loc.posKnown || Math.abs(aimErr) < FEED_AIM_DEG || aimed);
+                boolean inWindow = nearSpeed && checksOk;
                 boolean canStart = gateArmed && gateOpenFor.milliseconds() > GATE_FIRST_MS;
-                if (pushing && (shots > shotsAtPush || pushTimer.milliseconds() > PUSH_MAX_MS || !gateArmed)) { pushing = false; feedWait.reset(); }
+                // ...or the wheel left +-25 after the push began: the ball went even if the counter missed its dip (never
+                // push the next ball into a dipping wheel)
+                boolean dipped = !nearSpeed && pushTimer.milliseconds() > 60;
+                if (pushing && (shots > shotsAtPush || dipped || pushTimer.milliseconds() > PUSH_MAX_MS || !gateArmed)) { pushing = false; feedWait.reset(); }
                 else if (!pushing && canStart && inWindow) { pushing = true; shotsAtPush = shots; pushTimer.reset(); }   // only inside +-25 RPM
                 go = pushing;
             } else pushing = false;
             push = go ? FEED_POWER : 0;
+            waitingForAim = gateArmed && !c.reverse && gateOpenFor.milliseconds() > GATE_TRAVEL_MS && nearSpeed && !checksOk;
             feedNote = !gateArmed ? String.format("spinning up: %.0f / %.0f RPM (opens at +-%.0f)", rpmFilt, targetRpm, SHOOT_RPM_TOL)
-                    : push > 0 ? "FEEDING" : !nearSpeed ? String.format("PAUSED: %.0f / %.0f RPM, waiting for +-%.0f", rpmFilt, targetRpm, SHOOT_RPM_TOL) : "opening stopper";
+                    : push > 0 ? "FEEDING" : !nearSpeed ? String.format("PAUSED: %.0f / %.0f RPM, waiting for +-%.0f", rpmFilt, targetRpm, SHOOT_RPM_TOL)
+                    : !aimOkFeed ? (Math.abs(aimErr) >= 90 ? "PAUSED: cell out of turret range, turn the robot" : String.format("PAUSED: turret %.1f deg off the cell", aimErr))
+                    : !moveOkFeed ? String.format("PAUSED: moving %.0f in/s / turning %.0f deg/s (max %.0f / %.0f)", shooterSpeed, Math.abs(rate), SOTM_MAX_IN_S, FEED_MAX_TURN_DEG_S)
+                    : "opening stopper";
+            if (geo != null && geo[0] < TOO_CLOSE_IN) feedNote += String.format(" | TOO CLOSE (%.0f in): back up to 40-52 in", geo[0]);
         } else if (c.intake == Intake.COLLECT) push = INTAKE_POWER;   // collect, stopper stays closed
         else if (c.intake == Intake.HOLD) push = INTAKE_IDLE_POWER;   // gentle hold so balls don't roll out
         else push = 0;
@@ -753,9 +845,34 @@ class TrackingShooter {
 
         // ================= SHOT COUNTER: each ball leaving makes the wheel dip =================
         double errTps = (targetRpm - rpm) * GEAR_RATIO * TICKS_PER_REV / 60;
-        if (gateArmed && !inDip && errTps > SHOT_DIP_TPS) { inDip = true; shots++; lastShotMs = now; }
-        if (inDip && errTps < SHOT_DIP_TPS / 2) inDip = false;
-        if (!wheelOn) inDip = true;                                       // spinning up from rest is not a shot
+        // the wheel's speed just BEFORE now (highest of the last ~4 readings, ~80-100 ms)
+        double pre = 0; for (int i = 0; i < Math.min(rpmHistN, rpmHist.length); i++) pre = Math.max(pre, rpmHist[i]);
+        double fallTps = rpmHistN > 0 ? (pre - rpm) * GEAR_RATIO * TICKS_PER_REV / 60 : 0;
+        // a ball = below target AND the wheel itself just FELL (a target that jumps up while driving is not a ball: the
+        // digital twin counted 25-27 balls for 24 that way; coasting after a target drop falls ~27 tps in 100 ms, and only after a big target DROP)
+        if (gateArmed && !inDip && errTps > SHOT_DIP_TPS_TS && fallTps > 0.5 * SHOT_DIP_TPS_TS) {
+            inDip = true; shots++; lastShotMs = now;
+            dipRec = new double[]{now, geo != null ? geo[0] : Double.NaN, geo != null ? geo[1] : Double.NaN, targetRpm, pre, rpm,
+                    vFilt, Math.abs(aimErr) < 90 ? aimErr : Double.NaN, shooterSpeed};
+        }
+        if (inDip && dipRec != null) dipRec[5] = Math.min(dipRec[5], rpm);
+        if (inDip && errTps < SHOT_DIP_TPS_TS / 2) { inDip = false; if (dipRec != null) logShot(dipRec); dipRec = null; }
+        if (!wheelOn) { inDip = true; dipRec = null; }                     // spinning up from rest is not a shot
+        rpmHist[rpmHistN++ % rpmHist.length] = rpm;
+    }
+
+    /** Keeps the ball's row and appends it to shot_log.csv on the hub (never lets a file problem stop the robot). */
+    private void logShot(double[] r) {
+        shotRecords.add(r); shotsLogged++;
+        if (shotRecords.size() > 300) shotRecords.remove(0);
+        try {
+            File f = AppUtil.getInstance().getSettingsFile("shot_log.csv");
+            boolean fresh = !f.exists();
+            try (java.io.FileWriter fw = new java.io.FileWriter(f, true)) {
+                if (fresh) fw.write("ms,distIn,sideDeg,targetRpm,preRpm,minRpm,batteryV,aimErrDeg,speedInS\n");
+                fw.write(String.format(java.util.Locale.US, "%.0f,%.1f,%.1f,%.0f,%.0f,%.0f,%.2f,%.2f,%.1f%n", r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8]));
+            }
+        } catch (Throwable ignored) { }
     }
 
     void stop() {

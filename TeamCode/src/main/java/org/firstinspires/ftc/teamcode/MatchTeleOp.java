@@ -128,20 +128,33 @@ public abstract class MatchTeleOp extends LinearOpMode {
     /** Last volley, captured while R2 was held: {distance in, side deg, target RPM, wheel RPM, battery V}. NaN = none yet. */
     private final double[] trackSnap = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN};
 
-    private void trackAdd(String code) {
-        if (Double.isNaN(trackSnap[2])) return;                     // no volley shot yet: nothing to record
+    /** Balls of the current / last volley (TrackingShooter's per-ball log): the k-th button press is the k-th ball. */
+    private int trackVolleyFirst = 0, trackVolleyUsed = 0;
+    private final List<Boolean> trackRowFromBall = new ArrayList<>();
+
+    /** One result button = one ball. Uses that ball's own numbers (wheel speed just before it, aim, speed) when the
+     *  shooter saw it leave; else the volley's numbers (marked *). */
+    private void trackAdd(String code, TrackingShooter sh) {
+        double[] r = trackVolleyFirst + trackVolleyUsed < sh.shotsLogged ? sh.shotRecord(trackVolleyFirst + trackVolleyUsed) : null;
+        double d = r != null ? r[1] : trackSnap[0], sd = r != null ? r[2] : trackSnap[1], tgt = r != null ? r[3] : trackSnap[2];
+        double wheelBefore = r != null ? r[4] : trackSnap[3], low = r != null ? r[5] : Double.NaN, volts = r != null ? r[6] : trackSnap[4];
+        double aimE = r != null ? r[7] : Double.NaN, spd = r != null ? r[8] : Double.NaN;
+        if (Double.isNaN(tgt)) return;                               // no volley shot yet: nothing to record
+        if (r != null) trackVolleyUsed++;
+        trackRowFromBall.add(r != null);
         trackNo++;
         if (code.equals("IN")) trackIn++;
-        String d = Double.isNaN(trackSnap[0]) ? "--" : String.format("%.0f", trackSnap[0]);
-        String sd = Double.isNaN(trackSnap[1]) ? "--" : String.format("%+.0f", trackSnap[1]);
-        trackRows.add(String.format("%d) %s/%s/%.0f/%.0f %s", trackNo, d, sd, trackSnap[2], trackSnap[3], code));
-        trackSave(String.format("%d,%s,%s,%.0f,%.0f,%.2f,%s", trackNo, d, sd, trackSnap[2], trackSnap[3], trackSnap[4], code));
+        String ds = Double.isNaN(d) ? "--" : String.format("%.0f", d), ss = Double.isNaN(sd) ? "--" : String.format("%+.0f", sd);
+        trackRows.add(String.format("%d) %s/%s/%.0f/%.0f%s %s", trackNo, ds, ss, tgt, wheelBefore, r != null ? "" : "*", code));
+        trackSave(String.format(java.util.Locale.US, "%d,%s,%s,%.0f,%.0f,%.0f,%.2f,%.2f,%.1f,%s,%s", trackNo, ds, ss, tgt, wheelBefore, low, volts, aimE, spd,
+                code, r != null ? "ball" : "volley"));
     }
 
     private void trackUndo() {
         if (trackRows.isEmpty()) return;
         String last = trackRows.remove(trackRows.size() - 1);
         if (last.endsWith(" IN")) trackIn--;
+        if (trackRowFromBall.remove(trackRowFromBall.size() - 1) && trackVolleyUsed > 0) trackVolleyUsed--;
         trackNo--;
         trackSave("UNDO " + (trackNo + 1));
     }
@@ -277,7 +290,8 @@ public abstract class MatchTeleOp extends LinearOpMode {
         ElapsedTime loopTimer = new ElapsedTime();
         boolean driverTookOver = false;
         TrackingShooter.Cmd cmd = new TrackingShooter.Cmd();
-        double lastSpeedBuzzMs = -1e9;
+        double lastSpeedBuzzMs = -1e9, lastAimBuzzMs = -1e9;
+        boolean wasShootingTrack = false;
         ElapsedTime clearHeld = new ElapsedTime();
         boolean clearedThisHold = false;
         int gateOverride = 0;            // driver L1: +1 stopper OPEN, -1 CLOSED, 0 automatic
@@ -324,15 +338,15 @@ public abstract class MatchTeleOp extends LinearOpMode {
             if (pressed(operator.left_stick_button || operator.touchpad, 16)) {
                 trackMode = !trackMode;
                 if (trackMode) trackSave("# session " + new java.util.Date() + " | " + (red ? "RED" : "BLUE")
-                        + " | n,distIn,sideDeg,targetRpm,wheelRpm,batteryV,result");
+                        + " | n,distIn,sideDeg,targetRpm,wheelBeforeRpm,lowestRpm,batteryV,aimErrDeg,speedInS,result,source");
             }
             if (trackMode) {
-                if (pressed(operator.cross, 17)) trackAdd("IN");
-                if (pressed(operator.square, 18)) trackAdd("SHORT");
-                if (pressed(operator.triangle, 19)) trackAdd("LONG");
-                if (pressed(operator.circle, 20)) trackAdd("RIM");
-                if (pressed(operator.dpad_left, 21)) trackAdd("LEFT");
-                if (pressed(operator.dpad_right, 22)) trackAdd("RIGHT");
+                if (pressed(operator.cross, 17)) trackAdd("IN", sh);
+                if (pressed(operator.square, 18)) trackAdd("SHORT", sh);
+                if (pressed(operator.triangle, 19)) trackAdd("LONG", sh);
+                if (pressed(operator.circle, 20)) trackAdd("RIM", sh);
+                if (pressed(operator.dpad_left, 21)) trackAdd("LEFT", sh);
+                if (pressed(operator.dpad_right, 22)) trackAdd("RIGHT", sh);
                 if (pressed(operator.dpad_down, 23)) trackUndo();
             }
             if (pressed(operator.options, 3)) sh.autoAim = !sh.autoAim;
@@ -473,10 +487,14 @@ public abstract class MatchTeleOp extends LinearOpMode {
             if (ready && !wasReady) { driver.rumble(60); operator.rumble(60); }
             // R2 held but the wheel isn't up to speed: the stopper stays shut and the driver's controller buzzes
             if (sh.waitingForSpeed && now - lastSpeedBuzzMs > 300) { driver.rumble(200); lastSpeedBuzzMs = now; }
+            // at speed but a ball is held: turret not on the cell yet, or moving / turning too fast (short blips)
+            if (sh.waitingForAim && now - lastAimBuzzMs > 500) { driver.rumbleBlips(1); lastAimBuzzMs = now; }
             wasReady = ready;
             boolean wheelOn = cmd.wheelOn && !stopped;
             CellShot.Window w = sh.w;
             double targetRpm = sh.targetRpm, rpm = sh.rpm;
+            if (shooting && !wasShootingTrack) { trackVolleyFirst = sh.shotsLogged; trackVolleyUsed = 0; }   // new volley: its balls start here
+            wasShootingTrack = shooting;
             if (shooting && sh.gateArmed) {   // the volley's numbers, for the SHOT TRACKER
                 trackSnap[0] = geo != null ? geo[0] : Double.NaN; trackSnap[1] = geo != null ? geo[1] : Double.NaN;
                 trackSnap[2] = targetRpm; trackSnap[3] = sh.rpmFilt; trackSnap[4] = sh.vFilt;
@@ -545,7 +563,8 @@ public abstract class MatchTeleOp extends LinearOpMode {
                 telemetry.addLine(Double.isNaN(trackSnap[2]) ? "last volley: none yet (shoot with R2)"
                         : String.format("last volley: %s, %.0f RPM -> press one button per ball",
                         Double.isNaN(trackSnap[0]) ? "no distance" : String.format("%.0f in %+.0f deg", trackSnap[0], trackSnap[1]), trackSnap[2]));
-                telemetry.addLine("n) dist/side/target/wheel result");
+                telemetry.addLine(String.format("balls seen this volley: %d (labelled %d)", sh.shotsLogged - trackVolleyFirst, trackVolleyUsed));
+                telemetry.addLine("n) dist/side/target/wheel-before result (* = ball not seen: volley numbers)");
                 int from = Math.max(0, trackRows.size() - 40);
                 if (from > 0) telemetry.addLine("(" + from + " older rows in shot_track.txt)");
                 for (int i = from; i < trackRows.size(); i += 2)
